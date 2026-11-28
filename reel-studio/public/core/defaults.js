@@ -10,7 +10,7 @@ export const DEFAULT_SETTINGS = {
   endFollow: '',
   endComment: '',
   llmBackups: [],
-  youtube: { clientId: '', clientSecret: '', refreshToken: '', privacy: 'public', autoUpload: false, setThumbnail: true, channel: null },
+  youtube: { clientId: '', clientSecret: '', refreshToken: '', privacy: 'public', autoUpload: false, setThumbnail: true, schedule: 'now', channel: null },
   gemini: { apiKey: '', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', ttsModel: 'gemini-2.5-flash-preview-tts', voice: 'Kore' },
   style: { music: 'calm', musicLevel: 1, captions: 'classic', endScreen: true, hook: true, formats: ['9:16'] },
   fontFolder: '',

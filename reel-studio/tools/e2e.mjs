@@ -33,7 +33,7 @@ const api = async (path, opts = {}) => {
 
 const mock = await startMock(MOCK).catch(() => null); // may already be running
 const server = spawn(process.execPath, [join(ROOT, 'server.mjs')], {
-  env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA, LLM_BASE_URL: `http://127.0.0.1:${MOCK}/v1`, ELEVENLABS_BASE_URL: `http://127.0.0.1:${MOCK}`, DEEPGRAM_BASE_URL: `http://127.0.0.1:${MOCK}`, YOUTUBE_API_BASE: `http://127.0.0.1:${MOCK}/youtube/v3`, YOUTUBE_UPLOAD_BASE: `http://127.0.0.1:${MOCK}/upload/youtube/v3`, GOOGLE_TOKEN_URL: `http://127.0.0.1:${MOCK}/token`, GOOGLE_AUTH_URL: `http://127.0.0.1:${MOCK}/o/oauth2/v2/auth` },
+  env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA, LLM_BASE_URL: `http://127.0.0.1:${MOCK}/v1`, ELEVENLABS_BASE_URL: `http://127.0.0.1:${MOCK}`, DEEPGRAM_BASE_URL: `http://127.0.0.1:${MOCK}`, YOUTUBE_API_BASE: `http://127.0.0.1:${MOCK}/youtube/v3`, YOUTUBE_ANALYTICS_BASE: `http://127.0.0.1:${MOCK}/v2`, YOUTUBE_UPLOAD_BASE: `http://127.0.0.1:${MOCK}/upload/youtube/v3`, GOOGLE_TOKEN_URL: `http://127.0.0.1:${MOCK}/token`, GOOGLE_AUTH_URL: `http://127.0.0.1:${MOCK}/o/oauth2/v2/auth` },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 server.stdout.on('data', d => process.env.VERBOSE && process.stdout.write('[server] ' + d));
@@ -220,11 +220,28 @@ try {
   ok(v && v.bytes === p.render.size && v.snippet.title === p.publish.title && v.snippet.description.includes('#') && v.snippet.description.includes('#Shorts') && v.snippet.tags.length >= 3 && v.status.privacyStatus === 'public', `YouTube got the full file (${v?.bytes} bytes, chunked) + title «${v?.snippet?.title}» + description + ${v?.snippet?.tags?.length} tags`);
   ok(v?.thumbnailBytes > 1000 && p.youtube.thumbnail, 'cover set as the YouTube thumbnail');
   ok(/خاص|Studio/.test(p.youtube.note || ''), 'warns when YouTube kept the video private (unverified Google project)');
+  // ---- 📊 channel analysis → best time, AI report, then «best slot» scheduling
+  const rep = await api('/api/channel/analyze', { method: 'POST', body: { tz: 'UTC', niche: 'علوم' } });
+  const b0 = rep.insights.slots.best;
+  ok(rep.analyticsOk && rep.videoCount === 24 && rep.insights.slots.basis === 'early48', `channel analysed: ${rep.videoCount} videos, analytics ✓, early-48h basis`);
+  ok(b0[0].from === 21 && b0.slice(0, 2).every(b => [4, 5].includes(b.weekday)), `best slots found the planted pattern: ${b0.map(b => `wd${b.weekday} ${b.from}h ×${b.lift}`).join(', ')}`);
+  ok(rep.ai?.nextVideos?.length >= 2 && rep.ai.weekPlan.length >= 2 && rep.trending.length === 5 && rep.comments.length > 0 && rep.insights.health.length >= 4, `AI report: ${rep.ai?.nextVideos?.length} next videos, ${rep.ai?.weekPlan?.length}-day plan, ${rep.trending.length} trending, ${rep.comments.length} comments, ${rep.insights.health.length} health checks`);
+  ok((await api('/api/channel')).report?.at === rep.at, 'report saved and reloaded');
+  const ti = await api(`/api/projects/${id}/title-ideas`, { method: 'POST' });
+  ok(ti.titles.length === 5, `title ideas: «${ti.titles[0]}»`);
+  const prevVid = p.youtube?.videoId;
+  await api(`/api/projects/${id}/youtube`, { method: 'POST', body: { schedule: 'best' } });
+  for (let i = 0; i < 100; i++) { p = await api(`/api/projects/${id}`); if ((p.youtube?.status === 'done' && p.youtube.videoId !== prevVid) || p.youtube?.status === 'error') break; await sleep(200); }
+  const vids2 = await fetch(`http://127.0.0.1:${MOCK}/mock/youtube-videos`).then(r => r.json());
+  const v2 = vids2[p.youtube?.videoId];
+  const pa = v2?.status?.publishAt && new Date(v2.status.publishAt);
+  ok(pa && pa > Date.now() && b0.some(b => b.weekday === pa.getUTCDay() && b.hour === pa.getUTCHours()) && pa - Date.now() < 8 * 86400000 && v2.status.privacyStatus === 'private', `scheduled at the soonest of the best slots: ${v2?.status?.publishAt} (private until then, as YouTube requires)`);
   await api('/api/settings', { method: 'PUT', body: { youtube: { autoUpload: true } } });
 
   // free Gemini voice + estimated timings, through a 2-topic batch (and a retired TTS model)
   await api('/api/settings', { method: 'PUT', body: { eleven: { apiKey: '' }, deepgram: { apiKey: '' }, gemini: { apiKey: 'g-test-key', baseUrl: `http://127.0.0.1:${MOCK}/v1beta`, ttsModel: 'retired-tts' } } });
-  const bt = await api('/api/batch', { method: 'POST', body: { topics: [LANG === 'es' ? '¿Por qué soñamos?' : 'ليه بنحلم؟', LANG === 'es' ? '¿Por qué el cielo es azul?' : 'ليه السما زرقا؟'], options: { lang: LANG, length: 10, voiceSource: 'gemini', style: { captions: 'word', music: 'suspense' } } } });
+  const plannedAt = new Date(Date.now() + 3 * 86400000).toISOString();
+  const bt = await api('/api/batch', { method: 'POST', body: { topics: [{ topic: LANG === 'es' ? '¿Por qué soñamos?' : 'ليه بنحلم؟', publishAt: plannedAt }, LANG === 'es' ? '¿Por qué el cielo es azul?' : 'ليه السما زرقا؟'], options: { lang: LANG, length: 10, voiceSource: 'gemini', style: { captions: 'word', music: 'suspense' } } } });
   let bps = [];
   for (let i = 0; i < 900; i++) { bps = await Promise.all(bt.queued.map(q => api(`/api/projects/${q}`))); if (bps.every(b => ['done', 'error'].includes(b.stages.render.status) || Object.values(b.stages).some(s => s.status === 'error'))) break; await sleep(400); }
   ok(bps.every(b => b.stages.render.status === 'done'), `batch: ${bps.length} reels finished one after another (${bps.map(b => Object.values(b.stages).map(s => s.status[0]).join('')).join(' / ')})`);
@@ -232,6 +249,7 @@ try {
   ok((await api('/api/settings')).gemini.ttsModel === 'mock-tts-2', 'retired Gemini TTS model → switched and saved');
   for (let i = 0; i < 100; i++) { bps = await Promise.all(bt.queued.map(q => api(`/api/projects/${q}`))); if (bps.every(b => ['done', 'error'].includes(b.youtube?.status))) break; await sleep(200); }
   ok(bps.every(b => b.youtube?.status === 'done'), `auto-publish: every batch reel uploaded by itself (${bps.map(b => b.youtube?.status).join(', ')})`);
+  ok(bps[0].youtube?.publishAt === plannedAt && !bps[1].youtube?.publishAt, 'week plan: the planned reel was scheduled for its own time');
   const gw = (await fetch(`http://127.0.0.1:${MOCK}/mock/last-gemini-words`).then(r => r.json())).words;
   const lastP = bps[bps.length - 1];
   if (gw && gw.length === lastP.timing.tokens.length) {
