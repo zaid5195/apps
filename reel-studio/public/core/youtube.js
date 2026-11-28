@@ -1,6 +1,6 @@
 // YouTube Data API v3: resumable upload with title / description / tags, thumbnail, channel info.
 // Works the same from Node (PC server, refresh token) and from the browser (phone mode, Google sign-in token).
-export const YT_SCOPES = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly';
+export const YT_SCOPES = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly';
 export const YT_DEFAULTS = {
   api: 'https://www.googleapis.com/youtube/v3',
   upload: 'https://www.googleapis.com/upload/youtube/v3',
@@ -33,14 +33,16 @@ export function youtubeMeta(p, overrides = {}) {
   let total = 0;
   const ytTags = [];
   for (const t of [...tags, ...(vertical ? ['Shorts'] : [])]) { if (total + t.length + 1 > 450) break; ytTags.push(t); total += t.length + 1; }
-  return { title, description, tags: ytTags, privacy: overrides.privacy || 'public', categoryId: '28', lang: p.lang === 'es' ? 'es' : 'ar' };
+  const publishAt = overrides.publishAt && new Date(overrides.publishAt) > Date.now() + 10 * 60000 ? new Date(overrides.publishAt).toISOString() : undefined;
+  return { title, description, tags: ytTags, privacy: overrides.privacy || 'public', categoryId: '28', lang: p.lang === 'es' ? 'es' : 'ar', ...(publishAt ? { publishAt } : {}) };
 }
 
 /** Resumable upload in 4 MB chunks (gives progress everywhere). Returns {id, url}. */
 export async function uploadVideo({ accessToken, bytes, meta, onProgress, fetchImpl = fetch, base = YT_DEFAULTS.upload, signal }) {
   const body = {
     snippet: { title: meta.title, description: meta.description, tags: meta.tags, categoryId: meta.categoryId || '28', defaultLanguage: meta.lang, defaultAudioLanguage: meta.lang },
-    status: { privacyStatus: meta.privacy || 'public', selfDeclaredMadeForKids: false, embeddable: true },
+    // scheduled: YouTube needs 'private' + publishAt, then makes it public at that time
+    status: meta.publishAt ? { privacyStatus: 'private', publishAt: meta.publishAt, selfDeclaredMadeForKids: false, embeddable: true } : { privacyStatus: meta.privacy || 'public', selfDeclaredMadeForKids: false, embeddable: true },
   };
   const init = await fetchImpl(`${base}/videos?uploadType=resumable&part=snippet,status`, {
     method: 'POST', signal,

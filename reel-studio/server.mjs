@@ -1,6 +1,6 @@
 // Reel Studio v1 — local server. Plain node:http on 127.0.0.1 only.
 import http from 'node:http';
-import { readFile, stat, readdir } from 'node:fs/promises';
+import { readFile, stat, readdir, writeFile } from 'node:fs/promises';
 import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { join, extname, dirname, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,7 +52,7 @@ async function customFont() {
 }
 
 // ---- YouTube (OAuth with a refresh token, so uploads work unattended — even in batches)
-const YT = { api: process.env.YOUTUBE_API_BASE || YT_DEFAULTS.api, upload: process.env.YOUTUBE_UPLOAD_BASE || YT_DEFAULTS.upload, token: process.env.GOOGLE_TOKEN_URL || YT_DEFAULTS.token, auth: process.env.GOOGLE_AUTH_URL || YT_DEFAULTS.auth };
+const YT = { analytics: process.env.YOUTUBE_ANALYTICS_BASE || 'https://youtubeanalytics.googleapis.com/v2', api: process.env.YOUTUBE_API_BASE || YT_DEFAULTS.api, upload: process.env.YOUTUBE_UPLOAD_BASE || YT_DEFAULTS.upload, token: process.env.GOOGLE_TOKEN_URL || YT_DEFAULTS.token, auth: process.env.GOOGLE_AUTH_URL || YT_DEFAULTS.auth };
 const ytRedirect = () => `http://${HOST}:${PORT}/oauth/youtube/callback`;
 let ytCache = null, ytState = null;
 async function youtubeToken() {
@@ -73,6 +73,8 @@ const pipeline = new Pipeline({
   updateSettings: async patch => settings.update(patch),
   youtubeToken,
   ytBase: YT,
+  saveChannelReport: r => writeFile(join(DATA, 'channel-report.json'), JSON.stringify(r)),
+  loadChannelReport: async () => { try { return JSON.parse(await readFile(join(DATA, 'channel-report.json'), 'utf8')); } catch { return null; } },
   decodeAudio: bytes => decodeAudio(bytes),
   emit,
   async render({ project, data, file = 'reel.mp4', cover = false, wav, settings: s, signal, onProgress, onFrame, log, emit: send }) {
@@ -165,6 +167,13 @@ async function api(req, res, url) {
     }
     if (parts[1] === 'disconnect' && m === 'POST') { ytCache = null; settings.update({ youtube: { refreshToken: '', channel: null } }); return send(res, 200, { ok: true }); }
   }
+  if (parts[0] === 'channel') {
+    if (parts[1] === 'analyze' && m === 'POST') {
+      try { return send(res, 200, await pipeline.analyzeChannel(await readJson(req))); }
+      catch (e) { return send(res, e.code === 'needs-auth' ? 409 : 502, { error: e.friendlyAr || e.message, code: e.code || '' }); }
+    }
+    if (!parts[1] && m === 'GET') return send(res, 200, { report: await pipeline.channelReport() });
+  }
   if (parts[0] === 'ideas' && m === 'POST') return send(res, 200, await pipeline.ideas(await readJson(req)));
   if (parts[0] === 'batch') {
     if (m === 'POST') { const b = await readJson(req); return send(res, 202, await pipeline.batch(b.topics || [], b.options || {})); }
@@ -241,6 +250,7 @@ async function api(req, res, url) {
     await pipeline.save(p);
     return send(res, 200, p);
   }
+  if (sub === 'title-ideas' && m === 'POST') return send(res, 200, await pipeline.titleIdeas(id));
   if (sub === 'youtube' && m === 'POST') { const b = await readJson(req); pipeline.youtubeUpload(id, b).catch(() => {}); return send(res, 202, { ok: true }); }
   if (sub === 'style' && m === 'POST') return send(res, 200, await pipeline.setStyle(id, await readJson(req)));
   if (sub === 'render-data' && m === 'GET') {

@@ -18,6 +18,9 @@ export class RemoteBackend {
   saveSettings(patch) { return req('/api/settings', { method: 'PUT', body: patch }); }
   voices() { return req('/api/voices'); }
   youtubeStatus() { return req('/api/youtube'); }
+  analyzeChannel(b) { return req('/api/channel/analyze', { method: 'POST', body: b }); }
+  async channelReport() { return (await req('/api/channel')).report; }
+  titleIdeas(id) { return req(`/api/projects/${id}/title-ideas`, { method: 'POST' }); }
   async youtubeConnect() { const { url } = await req('/api/youtube/connect'); location.href = url; return new Promise(() => {}); }
   youtubeDisconnect() { return req('/api/youtube/disconnect', { method: 'POST' }); }
   youtubeUpload(id, meta) { return req(`/api/projects/${id}/youtube`, { method: 'POST', body: meta || {} }); }

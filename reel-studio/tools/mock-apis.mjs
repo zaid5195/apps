@@ -122,7 +122,9 @@ function chat(req, res, body) {
   const sys = body.messages.find(m => m.role === 'system')?.content || '';
   const user = [...body.messages].reverse().find(m => m.role === 'user')?.content || '';
   let answer;
-  if (/producer of a viral/.test(sys)) answer = JSON.stringify({ ideas: Array.from({ length: 10 }, (_, i) => ({ topic: /Spanish/.test(sys) ? `¿Por qué pasa la cosa ${i + 1}?` : `ليه بيحصل الموضوع رقم ${i + 1}؟`, hook: 'hook ' + (i + 1) })) });
+  if (/growth strategist/.test(sys)) answer = JSON.stringify({ summary: 'الفيديوهات اللي كتنشر الخميس والجمعة فالليل كتجيب 3 مرات أكثر من العادي.', whatWorks: ['العناوين اللي فيها «ليه»', 'الطول بين 25 و 40 ثانية'], avoid: ['النشر الصباح بكري'], nextVideos: [{ topic: 'ليه بنحلم؟', title: 'ليه بنحلم كل ليلة؟ 🤯', hook: 'كل ليلة مخك بيعمل فيلم من غير ما تطلب.', length: 30, why: 'أكثر سؤال فالتعليقات' }, { topic: 'ليه السما زرقا؟', title: 'السما مش زرقا أصلاً!', hook: 'لون السما خدعة من الضوء.', length: 30, why: 'سؤال المتابعين' }], audienceQuestions: [{ question: 'ليه بنحلم؟', idea: 'ليه بنحلم كل ليلة؟' }], weekPlan: [{ day: 'الخميس', topic: 'ليه بنحلم؟' }, { day: 'الجمعة', topic: 'ليه السما زرقا؟' }, { day: 'الأربعاء', topic: 'إزاي القلب بيشتغل لوحده؟' }], experiments: ['جرّب عنوان سؤال مقابل عنوان معلومة'], titleTips: ['ابدأ بـ «ليه»'] });
+  else if (/high-CTR YouTube Shorts titles/.test(sys)) answer = JSON.stringify({ titles: ['ليه بنتاوب لما نشوف حد بيتاوب؟ 🤯', 'التثاؤب معدي… والعلم عنده السبب', 'عمرك سألت ليه التثاؤب بينتقل؟', 'السر الغريب ورا التثاؤب', 'مخك بيقلّد غيرك من غير ما تحس'] });
+  else if (/producer of a viral/.test(sys)) answer = JSON.stringify({ ideas: Array.from({ length: 10 }, (_, i) => ({ topic: /Spanish/.test(sys) ? `¿Por qué pasa la cosa ${i + 1}?` : `ليه بيحصل الموضوع رقم ${i + 1}؟`, hook: 'hook ' + (i + 1) })) });
   else if (/social-media captions/.test(sys)) answer = '```json\n' + JSON.stringify({ caption: /Spanish/.test(sys) ? '¿Sabías esto? 👀\nTe lo explico en 30 segundos.\n¿Qué tema sigue?' : 'كنت عارف المعلومة دي؟ 👀\nشرحناها في أقل من دقيقة\nقولّي الموضوع الجاي يكون عن إيه؟', hashtags: ['#science', 'علوم', '#عارف_ليه', '#facts', 'learn on tiktok'] }) + '\n```';
   else if (/head writer/.test(sys)) answer = /must have about/.test(user) ? scriptAnswer(body.messages.find(m => m.role === 'user').content) : scriptAnswer(user);
   else if (/reviewer/.test(sys)) answer = reviewAnswer(user);
@@ -144,7 +146,29 @@ function chat(req, res, body) {
 // ---------------------------------------------------------------- TTS
 const SR = 44100;
 let lastGemini = null;
-const ytSessions = new Map(), ytVideos = new Map(); // word timings of the last Gemini TTS answer (tests compare the estimate against it)
+const ytSessions = new Map(), ytVideos = new Map();
+// A fake channel: 24 Shorts. Thursday/Friday ~21:00 UTC uploads do clearly better — the analysis must find that.
+const MOCK_NOW = Date.now();
+const mockVideos = Array.from({ length: 24 }, (_, i) => {
+  const hours = [8, 13, 17, 21];
+  const d = new Date(MOCK_NOW - (i * 1.6 + 2.2) * 86400000);
+  d.setUTCHours(hours[i % 4], 5, 0, 0);
+  const wd = d.getUTCDay(), h = hours[i % 4];
+  const mult = h === 21 && (wd === 4 || wd === 5) ? 3.2 : h === 21 ? 1.7 : h === 8 ? 0.6 : 1;
+  const views = Math.round(2000 * mult * (1 + (i % 5) * 0.08));
+  return { id: 'v' + String(i).padStart(2, '0'), title: i % 3 ? `ليه بيحصل الموضوع رقم ${i}؟` : `السر ورا الظاهرة ${i} اللي محدش بيقولها`, publishedAt: d.toISOString(), views, early: Math.round(views * 0.55), dur: 25 + (i % 4) * 15, pct: 60 + (mult > 1.5 ? 25 : 5) };
+});
+function analyticsReport(q) {
+  const dims = q.get('dimensions') || '', filters = q.get('filters') || '';
+  const out = (headers, rows) => ({ kind: 'youtubeAnalytics#resultTable', columnHeaders: headers.map(name => ({ name })), rows });
+  if (dims === 'video') return out(['video', 'views', 'estimatedMinutesWatched', 'averageViewDuration', 'averageViewPercentage', 'likes', 'subscribersGained', 'shares'], mockVideos.map(v => [v.id, v.views, Math.round(v.views * v.dur / 120), Math.round(v.dur * v.pct / 100), v.pct, Math.round(v.views * 0.05), Math.round(v.views / 400), Math.round(v.views / 300)]));
+  if (dims === 'day' && filters.startsWith('video==')) { const v = mockVideos.find(x => x.id === filters.slice(7)); return out(['day', 'views'], v ? [[v.publishedAt.slice(0, 10), Math.round(v.early * 0.6)], ['next', Math.round(v.early * 0.4)]] : []); }
+  if (dims === 'day') return out(['day', 'views'], Array.from({ length: 90 }, (_, k) => { const d = new Date(MOCK_NOW - k * 86400000); const wd = d.getUTCDay(); return [d.toISOString().slice(0, 10), 800 + (wd === 5 ? 500 : wd === 4 ? 350 : wd === 1 ? -200 : 0)]; }));
+  if (dims === 'country') return out(['country', 'views'], [['MA', 21000], ['EG', 9000], ['SA', 6000], ['DZ', 4000]]);
+  if (dims === 'insightTrafficSourceType') return out(['insightTrafficSourceType', 'views'], [['SHORTS', 30000], ['YT_SEARCH', 5000], ['SUBSCRIBER', 3000], ['EXT_URL', 500]]);
+  if (dims === 'ageGroup,gender') return out(['ageGroup', 'gender', 'viewerPercentage'], [['age18-24', 'male', 38.5], ['age25-34', 'male', 22.1], ['age18-24', 'female', 14.2], ['age13-17', 'male', 9.3]]);
+  return out([], []);
+} // word timings of the last Gemini TTS answer (tests compare the estimate against it)
 function synthSpeech(text, SR = 44100) {
   // One "syllable babble" burst per word; timings per character.
   const chars = [...text];
@@ -265,7 +289,21 @@ export function startMock(port = PORT) {
         if (f.get('grant_type') === 'refresh_token' && f.get('refresh_token') !== '1//mock-refresh') return json(res, 400, { error: 'invalid_grant' });
         return json(res, 200, { access_token: 'ya29.mock', expires_in: 3600, ...(f.get('grant_type') === 'authorization_code' ? { refresh_token: '1//mock-refresh' } : {}) });
       }
-      if (url.pathname === '/youtube/v3/channels') return req.headers.authorization === 'Bearer ya29.mock' ? json(res, 200, { items: [{ id: 'UCmock', snippet: { title: 'Mock Channel' } }] }) : json(res, 401, { error: { message: 'bad token' } });
+      if (url.pathname.startsWith('/youtube/v3/') || url.pathname.startsWith('/v2/reports')) { if (req.headers.authorization !== 'Bearer ya29.mock') return json(res, 401, { error: { message: 'bad token' } }); }
+      if (url.pathname === '/youtube/v3/channels') return json(res, 200, { items: [{ id: 'UCmock', snippet: { title: 'Mock Channel', country: 'MA' }, statistics: { subscriberCount: '1530', viewCount: '91000', videoCount: '24' }, contentDetails: { relatedPlaylists: { uploads: 'UUmock' } } }] });
+      if (url.pathname === '/youtube/v3/playlistItems') return json(res, 200, { items: mockVideos.map(v => ({ contentDetails: { videoId: v.id } })) });
+      if (url.pathname === '/youtube/v3/videos') {
+        const ids = (url.searchParams.get('id') || '').split(',');
+        return json(res, 200, { items: ids.map(id => {
+          const v = mockVideos.find(x => x.id === id);
+          if (v) return { id, snippet: { title: v.title, publishedAt: v.publishedAt, tags: ['علوم', 'معلومة', 'عارف ليه'], channelId: 'UCmock' }, contentDetails: { duration: `PT${v.dur}S` }, statistics: { viewCount: String(v.views), likeCount: String(Math.round(v.views * 0.05)), commentCount: String(Math.round(v.views / 200)) } };
+          if (id.startsWith('t')) return { id, snippet: { title: `فيديو رائج ${id}: ليه الكون بيتمدد؟`, channelId: 'UCother', channelTitle: 'قناة تانية', publishedAt: new Date(MOCK_NOW - 5 * 86400000).toISOString() }, statistics: { viewCount: String(500000 - +id.slice(1) * 40000) } };
+          return null;
+        }).filter(Boolean) });
+      }
+      if (url.pathname === '/youtube/v3/commentThreads') return json(res, 200, { items: ['ممكن فيديو عن ليه بنحلم؟', 'شرح رائع 👏', 'طيب ليه السما زرقا بالنهار وسودا بالليل؟', 'عايزين حلقة عن الثقوب السوداء', 'إزاي القلب بيشتغل من غير ما نفكر؟'].map((t, k) => ({ snippet: { topLevelComment: { snippet: { textDisplay: t, likeCount: 10 - k } } } })) });
+      if (url.pathname === '/youtube/v3/search') return json(res, 200, { items: ['t01', 't02', 't03', 't04', 't05'].map(id => ({ id: { videoId: id } })) });
+      if (url.pathname === '/v2/reports') return json(res, 200, analyticsReport(url.searchParams));
       if (url.pathname === '/upload/youtube/v3/videos' && req.method === 'POST') {
         if (req.headers.authorization !== 'Bearer ya29.mock') return json(res, 401, { error: { message: 'bad token' } });
         const sid = 'u' + (stats.yt = (stats.yt || 0) + 1);

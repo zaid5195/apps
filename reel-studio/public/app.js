@@ -8,6 +8,7 @@ import { providerOf, isLocalUrl, fixBaseUrl, providerFromKey, looksLikeKey } fro
 import { createRenderer, loadFonts } from './render/engine.js';
 import { icon } from './ui-icons.js';
 import { youtubeMeta } from './core/youtube.js';
+import { WEEKDAYS_AR, planDates, nextSlotDate } from './core/channel.js';
 
 const STAGE_AR = { script: 'السكريبت', voice: 'الصوت', timing: 'التوقيت', storyboard: 'الستوري بورد', render: 'الرندر' };
 const STATUS_AR = { idle: 'في الانتظار', running: 'شغّال…', review: 'محتاج موافقتك', done: 'تم', error: 'خطأ' };
@@ -86,13 +87,14 @@ let cleanup = null;
 async function route() {
   cleanup?.(); cleanup = null;
   const hash = location.hash.slice(1) || '/';
-  document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', (hash.startsWith('/settings') ? 'settings' : 'home') === a.dataset.nav));
+  document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', (hash.startsWith('/settings') ? 'settings' : hash.startsWith('/channel') ? 'channel' : 'home') === a.dataset.nav));
   document.querySelectorAll('.overlay').forEach(o => o.remove());
   app.replaceChildren();
   window.scrollTo(0, 0);
   try {
     if (hash.startsWith('/p/')) await viewProject(hash.slice(3));
     else if (hash.startsWith('/settings')) await viewSettings();
+    else if (hash.startsWith('/channel')) await viewChannel();
     else await viewHome();
   } catch (e) { app.replaceChildren(h('div', { class: 'page' }, h('div', { class: 'card err' }, e.message))); }
 }
@@ -695,7 +697,8 @@ async function viewProject(id) {
     }
     if (y.status === 'done') {
       wrap.append(head,
-        h('div', { style: 'margin:8px 0' }, '✅ اتنشر: ', h('a', { href: y.url, target: '_blank', rel: 'noopener', dir: 'ltr' }, y.url), ` · ${({ public: 'عام', unlisted: 'غير مُدرج', private: 'خاص' })[y.privacy] || y.privacy || ''}`),
+        y.publishAt ? h('div', { class: 'pill review', style: 'margin-top:8px' }, h('i', { class: 'd' }), 'مبرمج: ' + new Date(y.publishAt).toLocaleString('ar-MA', { weekday: 'long', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })) : null,
+        h('div', { style: 'margin:8px 0' }, y.publishAt ? '✅ ترفع (غادي يتنشر فالوقت المبرمج): ' : '✅ اتنشر: ', h('a', { href: y.url, target: '_blank', rel: 'noopener', dir: 'ltr' }, y.url), ` · ${({ public: 'عام', unlisted: 'غير مُدرج', private: 'خاص' })[y.privacy] || y.privacy || ''}`),
         y.note ? h('div', { class: 'errbox', style: 'border-color:var(--warn);background:rgba(245,165,36,.07)' }, y.note) : null,
         h('div', { class: 'row' }, h('a', { class: 'btn sm primary', href: y.url, target: '_blank', rel: 'noopener' }, icon('play', 15), 'افتح الفيديو'), h('a', { class: 'btn sm', href: 'https://studio.youtube.com/', target: '_blank', rel: 'noopener' }, 'YouTube Studio'),
           h('button', { class: 'sm ghost', onclick: () => { p.youtube = { ...y, status: 'again' }; refresh(); } }, 'انشر تاني')));
@@ -706,6 +709,14 @@ async function viewProject(id) {
     const desc = h('textarea', { dir: 'auto', rows: 6, value: meta.description });
     const tags = h('input', { type: 'text', dir: 'auto', value: (p.publish?.hashtags || []).join(' ') });
     let privacy = meta.privacy;
+    let schedule = p.publishAt && new Date(p.publishAt) > Date.now() ? 'planned' : settings?.youtube?.schedule === 'best' ? 'best' : 'now';
+    const when = h('input', { type: 'datetime-local', class: 'ltr', style: 'margin-top:6px', hidden: true });
+    const ideasBox = h('div', { class: 'chips', style: 'margin-top:6px' });
+    const ideasBtn = h('button', { class: 'sm', type: 'button', onclick: async () => {
+      ideasBtn.disabled = true;
+      try { const { titles } = await guard(() => be.titleIdeas(id)); ideasBox.replaceChildren(...titles.map(t => h('span', { class: 'chip', dir: 'auto', onclick: () => { title.value = t; } }, t))); }
+      finally { ideasBtn.disabled = false; }
+    } }, icon('wand', 15), 'عناوين أحسن');
     const go = h('button', { class: 'primary', onclick: async () => {
       go.disabled = true;
       try {
@@ -716,15 +727,17 @@ async function viewProject(id) {
           await guard(() => be.youtubeConnect()); // phone: Google pop-up (needs this tap)
         }
         const hashtags = tags.value.split(/[\s,،]+/).filter(Boolean);
-        await guard(() => be.youtubeUpload(id, { title: title.value, description: desc.value, hashtags, privacy }), 'بدأ الرفع ↑');
+        const sched = schedule === 'at' ? { publishAt: when.value ? new Date(when.value).toISOString() : undefined, schedule: 'now' } : { schedule };
+        await guard(() => be.youtubeUpload(id, { title: title.value, description: desc.value, hashtags, privacy, ...sched }), 'بدأ الرفع ↑');
       } finally { go.disabled = false; }
     } }, icon('send', 16), 'انشر على يوتيوب');
     wrap.append(head,
       y.status === 'error' || y.status === 'needs-auth' ? h('div', { class: 'errbox' }, '⚠️ ' + (y.error || 'ما اترفعش')) : null,
-      h('label', {}, 'العنوان'), title,
+      h('label', {}, 'العنوان'), title, h('div', { class: 'row', style: 'margin-top:6px' }, ideasBtn), ideasBox,
       h('label', {}, 'الوصف'), desc,
       h('label', {}, 'الهاشتاغات (Tags)'), tags,
       h('label', {}, 'الظهور'), seg([['public', 'عام'], ['unlisted', 'غير مُدرج'], ['private', 'خاص']], privacy, v => (privacy = v)),
+      h('label', {}, 'إمتى يتنشر'), seg([['now', 'دابا'], ['best', 'أحسن وقت'], ...(p.publishAt ? [['planned', 'الوقت المخطط']] : []), ['at', 'وقت آخر']], schedule, v => { schedule = v; when.hidden = v !== 'at'; }), when,
       h('div', { class: 'row', style: 'margin-top:10px' }, go),
       h('div', { class: 'hint' }, 'الفيديو العمودي (أقل من 3 دقايق) بينزل «Short» لوحده. الغلاف بيتحط كصورة مصغّرة لو قناتك موثّقة.'));
     return wrap;
@@ -809,6 +822,142 @@ async function viewProject(id) {
   cleanup = () => { unsub(); preview?.destroy(); ro.disconnect(); ndv?.close(); };
 }
 
+// ---------------------------------------------------------------- 📊 channel analytics
+const fmtK = n => (n == null ? '–' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(Math.round(n)));
+const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
+const fmtWhen = (iso, tz) => new Date(iso).toLocaleString('ar-MA', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+function bars(items, { max, color = 'var(--primary)', fmt = v => v } = {}) {
+  const m = max ?? Math.max(1, ...items.map(i => i.value || 0));
+  return h('div', { class: 'bars' }, items.map(i => h('div', { class: 'barrow' + (i.hi ? ' hi' : '') },
+    h('span', { class: 'bl', dir: 'auto' }, i.label), h('span', { class: 'bt' }, h('i', { style: `width:${Math.max(2, ((i.value || 0) / m) * 100)}%;background:${i.hi ? 'var(--ok)' : color}` })), h('span', { class: 'bv' }, i.value == null ? '–' : fmt(i.value)))));
+}
+async function viewChannel() {
+  const settings = await be.getSettings();
+  let report = await be.channelReport?.().catch(() => null);
+  const tz = report?.tz || localTz();
+  const niche = h('input', { type: 'text', dir: 'auto', placeholder: 'مجال القناة (اختياري): علوم، جسم الإنسان، الفضاء…', value: localStorage.getItem('reel.niche') || report?.nicheQuery || '' });
+  const status = h('div', { class: 'hint' });
+  const body = h('div');
+  const btn = h('button', { class: 'primary', onclick: async () => {
+    btn.disabled = true; status.textContent = '…كنجمعو البيانات من يوتيوب ونحللوها (ممكن تاخد دقيقة)';
+    try { localStorage.setItem('reel.niche', niche.value); report = await guard(() => be.analyzeChannel({ niche: niche.value, tz: localTz() })); draw(); }
+    finally { btn.disabled = false; status.textContent = ''; }
+  } }, icon('refresh', 18), report ? 'عاود التحليل' : 'حلّل القناة');
+  app.append(h('div', { class: 'page' },
+    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'تحليل القناة'), h('div', { class: 'sub' }, 'الـ AI كيقرا القناة ديالك ويقولك: إمتى تنشر، شنو اللي ناجح، وشنو الفيديو الجاي')), h('span', { class: 'spacer' })),
+    h('div', { class: 'card' }, h('div', { class: 'row' }, h('div', { class: 'grow' }, niche), btn), status),
+    body));
+  draw();
+
+  function makeReel(nv, publishAt) {
+    const L = LENGTHS.reduce((a, b) => (Math.abs(b - (nv.length || 30)) < Math.abs(a - (nv.length || 30)) ? b : a), 30);
+    return guard(() => be.createProject({ topic: nv.topic || nv.title, notes: [nv.title ? `Title: ${nv.title}` : '', nv.hook ? `Hook: ${nv.hook}` : ''].filter(Boolean).join('\n'), length: L, lang: report.insights.lang, voiceSource: localStorage.getItem('reel.voice') || 'tts', style: settings.style, publishAt })).then(p => (location.hash = '#/p/' + p.id));
+  }
+
+  function draw() {
+    if (!report) {
+      body.replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'باش تبدا'),
+        h('ol', { class: 'small', style: 'line-height:2' },
+          h('li', {}, 'اربط القناة فـ ', h('a', { href: '#/settings' }, 'الإعدادات ← النشر على يوتيوب'), '.'),
+          h('li', {}, 'فعّل ', h('a', { href: 'https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com', target: '_blank', rel: 'noopener' }, 'YouTube Analytics API'), ' فنفس مشروع Google (ضغط Habilitar).'),
+          h('li', {}, 'إلا كنتي ربطتي القناة من قبل، عاود اربطها مرة وحدة باش تعطي صلاحية الإحصائيات.'),
+          h('li', {}, 'ضغط «حلّل القناة».'))));
+      return;
+    }
+    const { channel, insights: ins, ai = {}, audience = {} } = report;
+    const S = ins.slots;
+    const conf = { high: ['عالية', 'done'], medium: ['متوسطة', 'review'], low: ['ضعيفة (فيديوهات قليلة)', 'error'] }[S.confidence] || ['?', ''];
+    const best = S.best || [];
+    const nextDates = best.map(b => ({ b, d: nextSlotDate(b, S.tz) })).filter(x => x.d);
+    const plan = (ai?.weekPlan || []).slice(0, 7);
+    const planWhen = planDates(best, S.tz, plan.length);
+    const cards = [];
+    cards.push(h('div', { class: 'card' },
+      h('div', { class: 'row' }, channel.thumb ? h('img', { src: channel.thumb, style: 'width:44px;height:44px;border-radius:50%' }) : icon('play', 30),
+        h('div', { class: 'grow' }, h('b', { style: 'font-size:16px' }, channel.title), h('div', { class: 'muted small' }, `آخر تحليل: ${new Date(report.at).toLocaleString('ar-MA')} · ${report.videoCount} فيديو`))),
+      h('div', { class: 'metrics' }, [['المشتركين', fmtK(channel.subs)], ['المشاهدات', fmtK(channel.views)], ['الفيديوهات', fmtK(channel.videos)], ['فالأسبوع', ins.cadence.perWeek], ['التفاعل', ins.engagement + '%']].map(([k, v]) => h('div', { class: 'metric' }, h('b', {}, v), h('span', {}, k)))),
+      !report.analyticsOk ? h('div', { class: 'errbox', style: 'border-color:var(--warn);background:rgba(245,165,36,.07)' }, '⚠️ ', report.analyticsError || 'الإحصائيات المتقدمة ما وصلاتش', ' — ', h('a', { href: 'https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com', target: '_blank', rel: 'noopener' }, 'فعّل YouTube Analytics API'), ' ومن بعد ', h('a', { href: '#/settings' }, 'عاود اربط القناة'), '. دابا التحليل مبني على المشاهدات العامة بس.') : null,
+      ai?.summary ? h('p', { dir: 'auto', style: 'font-size:15px;margin:10px 0 0' }, '🧠 ', ai.summary) : null,
+      report.aiError ? h('div', { class: 'hint' }, 'تقرير الـ AI ما تصاوبش: ' + report.aiError) : null));
+    // ⏰ best time
+    cards.push(h('div', { class: 'card' },
+      h('div', { class: 'row' }, h('span', { style: 'color:var(--primary);display:flex' }, icon('clockplay', 22)), h('h2', { class: 'grow', style: 'margin:0' }, 'أحسن وقت للنشر'), h('span', { class: 'pill ' + conf[1] }, h('i', { class: 'd' }), 'الثقة: ' + conf[0])),
+      h('div', { class: 'slots' }, best.map((b, i) => h('div', { class: 'slot' + (i ? '' : ' top') },
+        h('b', {}, `${WEEKDAYS_AR[b.weekday]}`), h('span', { class: 'big' }, `${String(b.from).padStart(2, '0')}:00 – ${String(b.to % 24).padStart(2, '0')}:00`),
+        h('span', { class: 'muted small' }, b.lift ? `+${Math.round((b.lift - 1) * 100)}% على العادة` : b.basis === 'audience' ? 'حسب نشاط جمهورك' : 'اقتراح عام'),
+        nextDates.find(x => x.b === b) ? h('span', { class: 'hint' }, 'الجاي: ' + fmtWhen(nextDates.find(x => x.b === b).d.toISOString(), S.tz)) : null))),
+      h('div', { class: 'hint' }, `التوقيت: ${S.tz}. ${S.basis === 'early48' ? 'محسوب من مشاهدات أول 48 ساعة ديال كل فيديو.' : 'محسوب من مجموع المشاهدات.'} يوتيوب ما كيعطيش ساعات تواجد المتابعين عن طريق الـ API.`),
+      h('div', { class: 'grid2', style: 'margin-top:10px' },
+        h('div', {}, h('h3', {}, 'حسب الساعة'), bars(S.blockLift.filter(b => b.n).map(b => ({ label: `${String(b.from).padStart(2, '0')}–${String(b.to % 24).padStart(2, '0')}`, value: b.lift, hi: b.from === best[0]?.from })), { fmt: v => '×' + v })),
+        h('div', {}, h('h3', {}, 'حسب النهار'), bars(S.dayLift.map(d => ({ label: WEEKDAYS_AR[d.weekday], value: d.audience ?? d.lift, hi: best.some(b => b.weekday === d.weekday) })), { fmt: v => (S.dayLift[0].audience != null ? fmtK(v) + ' مشاهدة/يوم' : '×' + v) }))),
+      h('div', { class: 'row', style: 'margin-top:10px' },
+        settings.youtube?.schedule === 'best' ? h('span', { class: 'pill done' }, h('i', { class: 'd' }), 'النشر التلقائي مبرمج فأحسن وقت')
+          : h('button', { class: 'sm', onclick: async () => { await guard(() => be.saveSettings({ youtube: { schedule: 'best' } }), 'من دابا الفيديوهات غادي تتبرمج فأحسن وقت ✓'); settings.youtube = { ...(settings.youtube || {}), schedule: 'best' }; draw(); } }, icon('calendar', 16), 'برمج النشر التلقائي فأحسن وقت'))));
+    // 🎬 next videos
+    if (ai?.nextVideos?.length) cards.push(h('div', { class: 'card' },
+      h('div', { class: 'row' }, h('span', { style: 'color:var(--primary);display:flex' }, icon('wand', 22)), h('h2', { class: 'grow', style: 'margin:0' }, 'الفيديو الجاي')),
+      h('div', { class: 'scenes' }, ai.nextVideos.map(nv => h('div', { class: 'scene' },
+        h('b', { dir: 'auto' }, nv.title || nv.topic), nv.hook ? h('div', { dir: 'auto' }, '🎣 ', nv.hook) : null,
+        h('div', { class: 'muted small', dir: 'auto' }, `${nv.length || 30} ث · ${nv.why || ''}`),
+        h('div', { class: 'row', style: 'margin-top:6px' },
+          h('button', { class: 'sm primary', onclick: () => makeReel(nv, nextDates[0]?.d?.toISOString()) }, icon('play', 15), 'صاوب الريل'),
+          nextDates[0] ? h('span', { class: 'hint' }, 'غادي يتبرمج لـ ' + fmtWhen(nextDates[0].d.toISOString(), S.tz)) : null))))));
+    // 📅 week plan
+    if (plan.length) cards.push(h('div', { class: 'card' },
+      h('div', { class: 'row' }, h('span', { style: 'color:var(--primary);display:flex' }, icon('calendar', 22)), h('h2', { class: 'grow', style: 'margin:0' }, 'خطة الأيام الجاية')),
+      h('div', { class: 'wf-list' }, plan.map((x, i) => h('div', { class: 'wf' }, h('span', { class: 'ic' }, String(i + 1)),
+        h('div', { class: 'grow' }, h('b', { dir: 'auto' }, x.topic), h('span', { class: 'meta' }, planWhen[i] ? fmtWhen(planWhen[i].date, S.tz) : x.day))))),
+      h('div', { class: 'row', style: 'margin-top:10px' },
+        h('button', { class: 'primary', onclick: async () => {
+          if (!confirm(`نصاوبو ${plan.length} ريلز دابا، ويتنشرو فيوتيوب كل واحد فالوقت ديالو؟`)) return;
+          await guard(() => be.saveSettings({ youtube: { autoUpload: true } }));
+          const items = plan.map((x, i) => ({ topic: x.topic, publishAt: planWhen[i]?.date }));
+          const r = await guard(() => be.batch(items, { lang: ins.lang, length: 30, voiceSource: localStorage.getItem('reel.voice') === 'upload' ? 'tts' : localStorage.getItem('reel.voice') || 'tts', style: settings.style }));
+          toast(`${r.queued.length} ريلز فالطابور، وغادي يتبرمجو فيوتيوب ✓`); location.hash = '#/';
+        } }, icon('play', 18), 'صاوب الخطة كاملة وبرمجها')),
+      h('div', { class: 'hint' }, 'كيتصاوبو واحد بواحد، وكيترفعو لليوتيوب مبرمجين. فالهاتف خلي الصفحة مفتوحة.')));
+    // 💬 audience questions
+    if (ai?.audienceQuestions?.length || report.comments?.length) cards.push(h('div', { class: 'card' },
+      h('div', { class: 'row' }, h('span', { style: 'color:var(--primary);display:flex' }, icon('message', 22)), h('h2', { class: 'grow', style: 'margin:0' }, 'شنو كيسولو المتابعين')),
+      h('div', { class: 'scenes' }, (ai?.audienceQuestions || []).map(q => h('div', { class: 'scene' }, h('div', { dir: 'auto' }, '❓ ', q.question), h('div', { class: 'row', style: 'margin-top:4px' }, h('b', { class: 'grow', dir: 'auto' }, '💡 ', q.idea), h('button', { class: 'sm', onclick: () => makeReel({ topic: q.idea, length: 30 }, nextDates[0]?.d?.toISOString()) }, 'صاوب'))))),
+      report.comments?.length ? h('details', {}, h('summary', {}, `تعليقات (${report.comments.length})`), h('div', { class: 'log' }, report.comments.map(c => h('div', { dir: 'auto' }, c.text)))) : null));
+    // 📈 what works
+    cards.push(h('div', { class: 'card' },
+      h('div', { class: 'row' }, h('span', { style: 'color:var(--primary);display:flex' }, icon('chart', 22)), h('h2', { class: 'grow', style: 'margin:0' }, 'شنو اللي خدام')),
+      ai?.whatWorks?.length ? h('ul', { class: 'small' }, ai.whatWorks.map(x => h('li', { dir: 'auto' }, '✅ ', x))) : null,
+      ai?.avoid?.length ? h('ul', { class: 'small' }, ai.avoid.map(x => h('li', { dir: 'auto' }, '⛔ ', x))) : null,
+      h('h3', {}, 'أحسن الفيديوهات'),
+      h('div', { class: 'wf-list' }, ins.top.map(v => h('a', { class: 'wf', href: `https://youtube.com/shorts/${v.id}`, target: '_blank', rel: 'noopener' },
+        h('span', { class: 'ic', style: 'color:var(--ok)' }, '×' + (v.score ?? '–')),
+        h('div', { class: 'grow' }, h('b', { dir: 'auto' }, v.title), h('span', { class: 'meta' }, `${fmtK(v.views)} مشاهدة${v.early48 != null ? ` · ${fmtK(v.early48)} فأول 48س` : ''}${v.avgViewPct ? ` · شافو ${Math.round(v.avgViewPct)}%` : ''} · ${v.durationSec}ث · ${WEEKDAYS_AR[v.weekday]} ${v.hour}:00`))))),
+      ins.bottom?.length ? h('details', {}, h('summary', {}, 'أضعف الفيديوهات'), h('div', { class: 'wf-list' }, ins.bottom.map(v => h('div', { class: 'wf' }, h('span', { class: 'ic', style: 'color:var(--err)' }, '×' + (v.score ?? '–')), h('div', { class: 'grow' }, h('b', { dir: 'auto' }, v.title), h('span', { class: 'meta' }, `${fmtK(v.views)} مشاهدة · ${WEEKDAYS_AR[v.weekday]} ${v.hour}:00`)))))) : null,
+      ins.buckets?.length ? [h('h3', {}, 'حسب الطول'), bars(ins.buckets.map(b => ({ label: b.label, value: b.avgScore })), { fmt: v => '×' + v })] : null));
+    // 🔥 trending
+    if (report.trending?.length) cards.push(h('div', { class: 'card' },
+      h('div', { class: 'row' }, h('span', { style: 'color:var(--primary);display:flex' }, icon('flame', 22)), h('h2', { class: 'grow', style: 'margin:0' }, `الرائج فمجالك: «${report.nicheQuery}»`)),
+      h('div', { class: 'wf-list' }, report.trending.map(t => h('div', { class: 'wf' }, h('span', { class: 'ic' }, fmtK(t.views)),
+        h('a', { class: 'grow', href: `https://youtube.com/shorts/${t.id}`, target: '_blank', rel: 'noopener', style: 'color:var(--text)' }, h('b', { dir: 'auto' }, t.title), h('span', { class: 'meta' }, t.channel)),
+        h('button', { class: 'sm', onclick: () => makeReel({ topic: t.title, length: 30 }, nextDates[0]?.d?.toISOString()) }, 'دير بحالو'))))));
+    // ✅ health
+    cards.push(h('div', { class: 'card' },
+      h('div', { class: 'row' }, h('span', { style: 'color:var(--primary);display:flex' }, icon('heart', 22)), h('h2', { class: 'grow', style: 'margin:0' }, 'صحة القناة')),
+      h('ul', { class: 'small', style: 'list-style:none;padding:0' }, ins.health.map(x => h('li', { style: 'padding:4px 0' }, x.ok ? '✅ ' : '⚠️ ', x.text))),
+      ai?.experiments?.length ? [h('h3', {}, '🧪 جرّب'), h('ul', { class: 'small' }, ai.experiments.map(x => h('li', { dir: 'auto' }, x)))] : null,
+      ai?.titleTips?.length ? [h('h3', {}, '✍️ نصائح العناوين'), h('ul', { class: 'small' }, ai.titleTips.map(x => h('li', { dir: 'auto' }, x)))] : null));
+    // 👥 audience
+    if (audience.countries?.length || audience.traffic?.length) {
+      const TR = { SHORTS: 'واجهة الـ Shorts', YT_SEARCH: 'البحث', SUBSCRIBER: 'المشتركين', EXT_URL: 'روابط خارجية', RELATED_VIDEO: 'فيديوهات مقترحة', BROWSE: 'الصفحة الرئيسية', YT_CHANNEL: 'صفحة القناة', NOTIFICATION: 'الإشعارات', PLAYLIST: 'القوائم' };
+      cards.push(h('div', { class: 'card' },
+        h('div', { class: 'row' }, h('span', { style: 'color:var(--primary);display:flex' }, icon('users', 22)), h('h2', { class: 'grow', style: 'margin:0' }, 'الجمهور (آخر 90 يوم)')),
+        h('div', { class: 'grid2' },
+          h('div', {}, h('h3', {}, 'البلدان'), bars(audience.countries.map(c => ({ label: c.code, value: c.views })), { fmt: fmtK })),
+          h('div', {}, h('h3', {}, 'منين كيجيو'), bars(audience.traffic.slice(0, 6).map(t => ({ label: TR[t.type] || t.type, value: t.views })), { fmt: fmtK, color: 'var(--accent)' }))),
+        audience.ageGender?.length ? [h('h3', {}, 'الأعمار'), bars(audience.ageGender.map(a => ({ label: `${a.age.replace('age', '')} ${a.gender === 'male' ? 'ذكور' : a.gender === 'female' ? 'إناث' : ''}`, value: a.pct })), { fmt: v => v + '%', color: 'var(--accent2)' })] : null));
+    }
+    body.replaceChildren(...cards);
+  }
+}
+
 // ---------------------------------------------------------------- settings
 async function viewSettings() {
   let s = await be.getSettings();
@@ -876,7 +1025,7 @@ async function viewSettings() {
   } }, '⟳ تحميل الأصوات');
   let stt = s.stt, renderer = s.renderer, selfReview = s.selfReview;
   // ---- YouTube card
-  const yt = { privacy: s.youtube?.privacy || 'public', autoUpload: !!s.youtube?.autoUpload, setThumbnail: s.youtube?.setThumbnail !== false };
+  const yt = { privacy: s.youtube?.privacy || 'public', autoUpload: !!s.youtube?.autoUpload, setThumbnail: s.youtube?.setThumbnail !== false, schedule: s.youtube?.schedule || 'now' };
   const ytStatus = h('div', { class: 'row' }, h('span', { class: 'muted small' }, '…'));
   const ytOrigin = be.mode === 'server' ? 'http://127.0.0.1:4301' : location.origin;
   async function drawYt() {
@@ -895,6 +1044,7 @@ async function viewSettings() {
     be.mode === 'server' ? h('div', {}, h('label', {}, 'Client secret (للكمبيوتر بس)'), key('youtube.clientSecret')) : null,
     h('label', {}, 'الظهور الافتراضي'), seg([['public', 'عام'], ['unlisted', 'غير مُدرج'], ['private', 'خاص']], yt.privacy, v => (yt.privacy = v)),
     h('label', { class: 'row', style: 'gap:8px;color:var(--text)' }, h('input', { type: 'checkbox', checked: yt.autoUpload, onchange: e => (yt.autoUpload = e.target.checked) }), 'انشر لوحده بعد ما الفيديو يخلص'),
+    h('label', {}, 'وقت النشر التلقائي'), seg([['now', 'دابا'], ['best', 'أحسن وقت (من تحليل القناة)']], yt.schedule, v => (yt.schedule = v)),
     h('label', { class: 'row', style: 'gap:8px;color:var(--text)' }, h('input', { type: 'checkbox', checked: yt.setThumbnail, onchange: e => (yt.setThumbnail = e.target.checked) }), 'حط الغلاف كصورة مصغّرة'),
     be.mode === 'local' ? h('div', { class: 'hint' }, 'على الهاتف Google بيطلب تأكيد الدخول كل ساعة تقريبًا، فالنشر التلقائي بيشتغل لو أكدت في آخر ساعة؛ غير كده اضغط «انشر على يوتيوب» في عقدة النشر.') : null,
     h('details', {}, h('summary', {}, '📘 إزاي تجيب Client ID (مرة وحدة، 5 دقايق)'),
@@ -1005,6 +1155,7 @@ $('#mode').textContent = be.mode === 'server' ? 'PC' : 'هاتف';
 $('#logo').append(icon('movie', 22));
 $('#nav-home').prepend(icon('grid', 22));
 $('#nav-settings').prepend(icon('key', 22));
+$('#nav-channel').prepend(icon('chart', 22));
 $('#mode').title = be.mode === 'server' ? `ffmpeg: ${h0.ffmpeg ? '✓' : '✗'}` : `WebCodecs: ${h0.webcodecs ? '✓' : '✗'}`;
 if ('serviceWorker' in navigator && location.protocol === 'https:' ) navigator.serviceWorker.register('sw.js').catch(() => {});
 route();

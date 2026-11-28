@@ -13,6 +13,7 @@ import { mixAudio, encodeWav } from './audio.js';
 import { LANGS, lang as L } from './lang.js';
 import { presetById } from './defaults.js';
 import { youtubeMeta, uploadVideo, setThumbnail } from './youtube.js';
+import { collectChannel, analyze, channelReportMessages, titleIdeasMessages, nextSlotDate } from './channel.js';
 import { friendly, providerOf, isLocalUrl, missingKey, fixBaseUrl, providerFromKey, looksLikeKey } from './errors.js';
 
 export const STAGES = ['script', 'voice', 'timing', 'storyboard', 'render'];
@@ -68,6 +69,7 @@ export class Pipeline {
   async create(opts) {
     const s = await this.env.getSettings();
     const p = newProject({ approvals: s.approvals, ...opts, approvals: { ...(s.approvals || {}), ...(opts.approvals || {}) } });
+    if (opts.publishAt) p.publishAt = opts.publishAt;
     await this.save(p);
     return p;
   }
@@ -166,11 +168,12 @@ export class Pipeline {
 
   /** Queue many topics: each becomes a project that runs fully automatically, one after another. */
   async batch(topics, opts = {}) {
-    const list = topics.map(t => String(t).trim()).filter(Boolean).slice(0, 30);
+    const list = topics.map(t => (typeof t === 'object' && t ? { topic: String(t.topic || '').trim(), notes: t.notes, publishAt: t.publishAt } : { topic: String(t).trim() })).filter(t => t.topic).slice(0, 30);
     if (!list.length) throw Object.assign(new Error('No topics'), { status: 400 });
     const ids = [];
-    for (const topic of list) {
-      const p = await this.create({ ...opts, topic, approvals: Object.fromEntries(STAGES.map(s => [s, 'auto'])), voiceSource: opts.voiceSource === 'upload' ? 'tts' : opts.voiceSource });
+    for (const it of list) {
+      const p = await this.create({ ...opts, topic: it.topic, notes: it.notes ?? opts.notes, approvals: Object.fromEntries(STAGES.map(s => [s, 'auto'])), voiceSource: opts.voiceSource === 'upload' ? 'tts' : opts.voiceSource });
+      if (it.publishAt) { p.publishAt = it.publishAt; await this.save(p); }
       ids.push(p.id);
     }
     this.queue = (this.queue || []).concat(ids);
@@ -294,6 +297,41 @@ export class Pipeline {
     return fin;
   }
 
+  /** 📊 Analyse the connected channel: data + deterministic insights + AI recommendations. */
+  async analyzeChannel({ niche = '', tz = 'UTC' } = {}) {
+    const token = await this.env.youtubeToken();
+    const steps = [];
+    const data = await collectChannel({ token, fetchImpl: this.env.fetch, base: this.env.ytBase || {}, niche, tz, onStep: s => steps.push(s) });
+    const insights = analyze(data);
+    let ai = null, aiError = '';
+    try {
+      const settings = await this.env.getSettings();
+      this.checkLlm(settings);
+      const raw = await this.llm(settings, { log: () => {}, llm: () => {} }, { messages: channelReportMessages({ data, insights }), temperature: 0.6 });
+      ai = extractJson(raw);
+    } catch (e) { aiError = String(e.friendlyAr || e.message || e).slice(0, 200); }
+    const report = {
+      at: now(), tz, steps,
+      channel: data.channel, audience: data.audience, analyticsOk: data.analyticsOk, analyticsError: data.analyticsError,
+      comments: data.comments.slice(0, 20), trending: data.trending, nicheQuery: data.nicheQuery, videoCount: data.videos.length,
+      insights, ai, aiError,
+    };
+    await this.env.saveChannelReport?.(report);
+    return report;
+  }
+  async channelReport() { return (await this.env.loadChannelReport?.().catch(() => null)) || null; }
+
+  /** ✨ Better YouTube titles for one project, using the channel's winning titles. */
+  async titleIdeas(id) {
+    const p = await this.get(id);
+    const settings = await this.env.getSettings();
+    this.checkLlm(settings);
+    const report = await this.channelReport();
+    const raw = await this.llm(settings, { log: () => {}, llm: () => {} }, { messages: titleIdeasMessages({ p, report }), temperature: 0.9 });
+    const j = extractJson(raw);
+    return { titles: (j.titles || []).map(t => String(t).trim()).filter(Boolean).slice(0, 6) };
+  }
+
   /** Upload the finished reel to the connected YouTube channel (title / description / tags, cover as thumbnail). */
   async youtubeUpload(id, overrides = {}) {
     this.ytBusy ??= new Set();
@@ -301,7 +339,17 @@ export class Pipeline {
     let p = await this.get(id);
     if (!p.render?.file) throw Object.assign(new Error('اعمل رندر للفيديو الأول'), { status: 409 });
     const settings = await this.env.getSettings();
-    const meta = youtubeMeta(p, { privacy: settings.youtube?.privacy || 'public', ...overrides });
+    // when to publish: explicit time > the time planned for this project > «best slot» setting > now
+    let publishAt = overrides.publishAt || null;
+    const sched = overrides.schedule ?? (p.publishAt ? 'planned' : settings.youtube?.schedule || 'now');
+    if (!publishAt && sched === 'planned' && p.publishAt && new Date(p.publishAt) > Date.now() + 10 * 60000) publishAt = p.publishAt;
+    if (!publishAt && sched === 'best') {
+      const rep = await this.env.loadChannelReport?.().catch(() => null);
+      const best = rep?.insights?.slots?.best || [];
+      const dates = best.map(b => nextSlotDate(b, rep.insights.slots.tz || 'UTC')).filter(Boolean).sort((a, b) => a - b);
+      if (dates[0]) publishAt = dates[0].toISOString();
+    }
+    const meta = youtubeMeta(p, { privacy: settings.youtube?.privacy || 'public', ...overrides, publishAt });
     this.ytBusy.add(id);
     p.youtube = { status: 'running', progress: 0, meta, startedAt: now() };
     await this.save(p);
@@ -316,8 +364,8 @@ export class Pipeline {
         catch (e) { note = e.status === 403 ? 'الغلاف ما اتحطّش: يوتيوب بيطلب توثيق القناة برقم التليفون عشان الصور المصغّرة المخصّصة.' : 'الغلاف ما اتحطّش: ' + e.message.slice(0, 120); }
       }
       p = await this.get(id);
-      p.youtube = { status: 'done', videoId: r.id, url: r.url, privacy: r.privacy || meta.privacy, meta, thumbnail, note, at: now() };
-      if (meta.privacy === 'public' && r.privacy && r.privacy !== 'public') p.youtube.note = (p.youtube.note ? p.youtube.note + ' ' : '') + 'يوتيوب نزّل الفيديو «خاص» (مشروع Google لسه مش متراجع) — افتحه في YouTube Studio وخلّيه «عام».';
+      p.youtube = { status: 'done', videoId: r.id, url: r.url, privacy: r.privacy || meta.privacy, meta, thumbnail, note, at: now(), publishAt: meta.publishAt || null };
+      if (!meta.publishAt && meta.privacy === 'public' && r.privacy && r.privacy !== 'public') p.youtube.note = (p.youtube.note ? p.youtube.note + ' ' : '') + 'يوتيوب نزّل الفيديو «خاص» (مشروع Google لسه مش متراجع) — افتحه في YouTube Studio وخلّيه «عام».';
       await this.save(p);
       return p;
     } catch (e) {

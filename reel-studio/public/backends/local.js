@@ -62,6 +62,8 @@ export class LocalBackend {
       loadIcons: () => (this.icons ??= fetch(new URL('../assets/icons/icons.json', import.meta.url)).then(r => r.json())),
       decodeAudio: bytes => decodeAudioBrowser(bytes),
       updateSettings: patch => this.saveSettings(patch),
+      saveChannelReport: r => idb.put('kv', 'channelReport', r),
+      loadChannelReport: () => idb.get('kv', 'channelReport'),
       youtubeToken: async () => {
         const t = this._ytToken();
         if (t) return t;
@@ -153,6 +155,12 @@ export class LocalBackend {
     await this.saveSettings({ youtube: { channel: null } });
   }
   youtubeUpload(id, meta) { return this.pipeline.youtubeUpload(id, meta || {}); }
+  async analyzeChannel(b) {
+    if (!this._ytToken()) await this.youtubeConnect(); // Google pop-up (called from a tap)
+    try { return await this.pipeline.analyzeChannel(b); } catch (e) { throw new Error(e.friendlyAr || e.message); }
+  }
+  channelReport() { return this.pipeline.channelReport(); }
+  titleIdeas(id) { return this.pipeline.titleIdeas(id); }
   async models(backup) { const s = await this._settings(); const cfg = backup ? (s.llmBackups || []).find(b => b.id === backup) : s.llm; if (!cfg) throw new Error('Unknown provider'); return { models: await listModels({ ...cfg }) }; }
   async voices() { const s = await this._settings(); return { voices: await elevenVoices({ ...s.eleven }) }; }
   async listProjects() {
