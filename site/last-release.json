@@ -1,5 +1,5 @@
 {
-  "time": "2026-11-11T23:50:05Z",
+  "time": "2026-11-30T18:00:17Z",
   "apps": [
     {
       "slug": "floating-translator",
@@ -18,6 +18,12 @@
       "versionName": "1.3",
       "versionCode": 4,
       "download": "https://github.com/zaid5195/apps/releases/download/player-card-maker-v4/player-card-maker.apk"
+    },
+    {
+      "slug": "team-war",
+      "versionName": "1.0",
+      "versionCode": 1,
+      "download": "https://github.com/zaid5195/apps/releases/download/team-war-v1/team-war.apk"
     }
   ]
 }
