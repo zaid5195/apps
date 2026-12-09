@@ -440,6 +440,8 @@
 
   // Draws the part of the city inside the camera rectangle.
   W.chunkDrawers = [];   // extra map parts (the army base) draw themselves into the chunks
+  W.chunkCanvas = renderChunk; W.CH = CH;
+  W.EXTRA_BUILDINGS = []; W.WALLS = []; // for the 3D view: {x0,y0,x1,y1,h,roof,wall,glass}
   W.mapDrawers = [];
   W.WORLD = MW;          // size of the square the map pictures cover
   W.drawStatic = function (ctx, vx0, vy0, vx1, vy1) {

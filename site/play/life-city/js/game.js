@@ -21,7 +21,8 @@
   const net = LC.createNet(MOCK);
 
   // ---------------- canvas ----------------
-  const cv = $('game'), ctx = cv.getContext('2d');
+  const cv = $('game'), hud = cv.getContext('2d');
+  let ctx = hud, R3ON = false; // in 3D, ctx is the floor layer and hud is the screen
   const dark = document.createElement('canvas'), dctx = dark.getContext('2d');
   let DPR = 1, VW = 0, VH = 0;
   function resize() {
@@ -266,7 +267,8 @@
   // tap a player on the map to open their card
   cv.addEventListener('pointerdown', (e) => {
     if (mode !== 'play') return;
-    const wx = cam.x + (e.clientX - VW / 2) / cam.z, wy = cam.y + (e.clientY - VH / 2) / cam.z;
+    let wx = cam.x + (e.clientX - VW / 2) / cam.z, wy = cam.y + (e.clientY - VH / 2) / cam.z;
+    if (LC.R3 && LC.R3.active) { const w = LC.R3.toWorld(e.clientX, e.clientY); if (w) { wx = w.x; wy = w.y; } }
     let best = null, bd = 40;
     for (const r of remotes.values()) { const d = Math.hypot(r.x - wx, r.y - wy); if (d < bd) { bd = d; best = r; } }
     if (best) playerCard(best);
@@ -2071,6 +2073,7 @@
   }
   function phoneSettings() {
     const tg = (label, key) => item({ em: settings[key] ? '✅' : '⬜', title: label, onClick: () => { settings[key] = !settings[key]; localStorage.setItem('lc_settings', JSON.stringify(settings)); if (key === 'sound' && !settings.sound) setSiren(false); phoneStack.pop(); phoneSettings(); } });
+    const tg3 = (label, key) => item({ em: settings[key] !== false ? '✅' : '⬜', title: label, onClick: () => { settings[key] = settings[key] === false; localStorage.setItem('lc_settings', JSON.stringify(settings)); phoneStack.pop(); phoneSettings(); } });
     const skins = el('div', { class: 'skins' });
     LC.SKINS.forEach((s, i) => {
       const c = skinCanvas(i);
@@ -2079,7 +2082,7 @@
       skins.append(c);
     });
     phoneShow('⚙️ الإعدادات', [
-      el('div', { class: 'list' }, tg('🔊 الأصوات', 'sound'), tg('🌙 الليل والنهار', 'night')),
+      el('div', { class: 'list' }, tg('🔊 الأصوات', 'sound'), tg('🌙 الليل والنهار', 'night'), tg3('🧊 عرض ثلاثي الأبعاد 3D', 'd3'), tg('🌑 ظلال 3D (أبطأ)', 'shadows')),
       el('div', { class: 'label' }, '👕 غيّر شكلك'), skins,
       el('div', { class: 'label' }, '🔑 رمز حسابك (احفظه عشان ترجّع حسابك لو حذفت اللعبة — لا تعطيه أحد)'),
       el('div', { class: 'code' }, LC.token()),
@@ -2108,7 +2111,16 @@
     ctx.fillStyle = color + '33'; ctx.beginPath(); ctx.arc(x, y, (r || 30) + pulse * 6, 0, 7); ctx.fill();
     ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, (r || 30), 0, 7); ctx.stroke();
   }
+  // in 3D, names and bubbles go on the screen above the 3D point
+  function onHud(x, y, fn) {
+    const p = LC.R3.project(x, y, 24); if (!p) return;
+    const o = ctx; ctx = hud; R3ON = false;
+    const k = clamp(cam.z, 1, 1.6);
+    hud.save(); hud.setTransform(DPR * k, 0, 0, DPR * k, 0, 0);
+    try { fn(p[0] / k, p[1] / k); } finally { hud.restore(); ctx = o; R3ON = true; }
+  }
   function label(text, x, y, color, size) {
+    if (R3ON) return onHud(x, y, (px, py) => label(text, px, py, color, size));
     ctx.font = 'bold ' + (size || 12) + 'px sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const w = ctx.measureText(text).width + 10;
@@ -2154,6 +2166,7 @@
     }
   }
   function bubble(text, x, y) {
+    if (R3ON) return onHud(x, y, (px, py) => bubble(text, px, py));
     ctx.font = '13px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const w = Math.min(220, ctx.measureText(text).width + 16);
     ctx.fillStyle = '#f8fafc';
@@ -2179,13 +2192,26 @@
     let sx = 0, sy = 0;
     if (cam.shake > 0) { sx = (rand() - 0.5) * 10; sy = (rand() - 0.5) * 10; }
 
+    const vroom = LC.roomAt(cam.x, cam.y);
+    // 3D view (falls back to the flat map inside rooms, when off in settings, or when the phone can't do 3D)
+    const use3d = settings.d3 !== false && !vroom && LC.R3 && LC.R3.ready();
+    if (!use3d && LC.R3) LC.R3.hide();
+    let vis;
+    if (use3d) {
+      hud.setTransform(1, 0, 0, 1, 0, 0); hud.clearRect(0, 0, cv.width, cv.height);
+      const flying = inCar && myCar && (myCar.alt || 0) > 0.1;
+      ctx = LC.R3.begin(cam.x + sx, cam.y + sy, cam.z / base, darkness(), flying);
+      R3ON = true;
+      vis = LC.R3.vis;
+    } else {
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.fillStyle = '#1e6f8f'; ctx.fillRect(0, 0, VW, VH);
     ctx.setTransform(DPR * cam.z, 0, 0, DPR * cam.z, DPR * (VW / 2 - cam.x * cam.z + sx), DPR * (VH / 2 - cam.y * cam.z + sy));
     const vx0 = cam.x - VW / 2 / cam.z, vy0 = cam.y - VH / 2 / cam.z, vx1 = cam.x + VW / 2 / cam.z, vy1 = cam.y + VH / 2 / cam.z;
-    const vis = (x, y, m) => x > vx0 - m && x < vx1 + m && y > vy0 - m && y < vy1 + m;
+    vis = (x, y, m) => x > vx0 - m && x < vx1 + m && y > vy0 - m && y < vy1 + m;
     LC.drawStatic(ctx, vx0, vy0, vx1, vy1);
-    const vroom = LC.roomAt(cam.x, cam.y);
+    }
+    const finish3d = () => { if (!R3ON) return; R3ON = false; LC.R3.end(settings.shadows === true); ctx = hud; };
     if (vroom) {
       ctx.fillStyle = '#0b1020'; ctx.fillRect(vx0 - 20, vy0 - 20, vx1 - vx0 + 40, vy1 - vy0 + 40);
       LC.drawRoom(ctx, vroom, t);
@@ -2248,7 +2274,7 @@
 
     // night
     const dk = vroom ? 0 : darkness();
-    if (dk > 0.02) {
+    if (dk > 0.02 && !use3d) {
       const s = 0.5;
       dctx.setTransform(1, 0, 0, 1, 0, 0);
       dctx.globalCompositeOperation = 'source-over';
@@ -2313,9 +2339,11 @@
           if (tgt === waypoint && !mission) label('📍 ' + (waypoint.label || '') + ' ' + Math.round(d / 10) + 'م', f2.x, f2.y + 40, '#bae6fd');
         } else if (tgt === waypoint && !LC.City.racing()) { waypoint = null; toast('📍 وصلت'); }
       }
+      finish3d();
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
       LC.City.drawScreen(ctx, VW, VH, t, !!vroom);
     }
+    finish3d();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 

@@ -169,6 +169,11 @@
     for (const p of parked) LC.drawCar(c, p.x, p.y, p.a, p.type, {});
   }
   LC.chunkDrawers.push(drawBaseStatic);
+  // for the 3D view
+  for (const b of buildings) LC.EXTRA_BUILDINGS.push(Object.assign({}, b, { h: b.small ? 110 : b.hangar ? 70 : b.hq ? 70 : 52, wall: b.hangar ? '#94a3b8' : '#a3a380' }));
+  LC.WALLS.push({ x0: BX0, y0: BY0, x1: GX0, y1: BY0 + WALL }, { x0: GX1, y0: BY0, x1: BX1, y1: BY0 + WALL }, { x0: BX0, y0: BY1 - WALL, x1: SG0, y1: BY1 }, { x0: SG1, y0: BY1 - WALL, x1: BX1, y1: BY1 },
+    { x0: BX0, y0: BY0, x1: BX0 + WALL, y1: BY1 }, { x0: BX1 - WALL, y0: BY0, x1: BX1, y1: BY1 });
+  LC.ARMY_PARKED = parked;
   LC.mapDrawers.push(function (c, s) {
     c.fillStyle = '#6b7280'; c.fillRect(GX0 * s, MW * s, (GX1 - GX0) * s, (BY0 - MW) * s);
     c.fillStyle = '#b9a878'; c.fillRect(BX0 * s, BY0 * s, (BX1 - BX0) * s, (BY1 - BY0) * s);

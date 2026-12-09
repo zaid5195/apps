@@ -146,6 +146,9 @@
     for (let x = TX0 + 60; x < TX0 + 640; x += 64) { c.fillStyle = '#1e3a8a'; c.fillRect(x, TY0 + 680, 56, 30); c.strokeStyle = 'rgba(191,219,254,0.6)'; c.lineWidth = 1; c.strokeRect(x, TY0 + 680, 56, 30); }
   }
   LC.chunkDrawers.push(drawTechStatic);
+  LC.EXTRA_BUILDINGS.push(Object.assign({}, LAB, { h: 95, wall: '#bae6fd', glass: true }), Object.assign({}, FACTORY, { h: 75, wall: '#94a3b8' }));
+  LC.WALLS.push({ x0: TX0, y0: TY0, x1: SG0, y1: TY0 + WALL, c: '#334155' }, { x0: SG1, y0: TY0, x1: TX1, y1: TY0 + WALL, c: '#334155' }, { x0: TX0, y0: TY1 - WALL, x1: TX1, y1: TY1, c: '#334155' },
+    { x0: TX0, y0: TY0, x1: TX0 + WALL, y1: TY1, c: '#334155' }, { x0: TX1 - WALL, y0: TY0, x1: TX1, y1: TY1, c: '#334155' });
   LC.mapDrawers.push(function (c, s) {
     c.fillStyle = '#6b7280'; c.fillRect(SG0 * s, BY1 * s, (SG1 - SG0) * s, (TY0 - BY1) * s);
     c.fillStyle = '#c8d0d9'; c.fillRect(TX0 * s, TY0 * s, (TX1 - TX0) * s, (TY1 - TY0) * s);
