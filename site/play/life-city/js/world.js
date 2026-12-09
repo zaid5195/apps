@@ -34,6 +34,10 @@
     '1,5': { id: 'depot', name: 'شركة التوصيل', emoji: '📦', roof: '#d9b48a', hint: 'اشتغل مندوب توصيل' },
     '5,5': { id: 'garage', name: 'الورشة', emoji: '🔧', roof: '#a8a29e', hint: 'صلّح سيارتك' },
     '5,3': { id: 'estate', name: 'العقارات', emoji: '🏠', roof: '#86efac', hint: 'اشتر بيت' },
+    '1,3': { id: 'firestation', name: 'الدفاع المدني', emoji: '🚒', roof: '#f87171', hint: 'اشتغل إطفائي' },
+    '3,1': { id: 'busstation', name: 'محطة الباصات', emoji: '🚌', roof: '#93c5fd', hint: 'اشتغل سواق باص' },
+    '3,5': { id: 'cleaning', name: 'شركة النظافة', emoji: '🗑️', roof: '#86efac', hint: 'اشتغل عامل نظافة' },
+    '4,2': { id: 'fishmarket', name: 'سوق السمك', emoji: '🐟', roof: '#67e8f9', hint: 'اشتغل صياد وبيع صيدك' },
     '2,2': { id: 'park', name: 'الحديقة', emoji: '🌳', park: true },
     '4,4': { id: 'park2', name: 'حديقة البحر', emoji: '⛲', park: true },
   };
@@ -133,6 +137,13 @@
     const x = ix * P, y = iy * P;
     lamps.push({ x: x - 10, y: y - 10 }, { x: x + R + 10, y: y + R + 10 });
   }
+  // fishing piers on the beach around the city; the spot is where the sand meets the pier
+  const piers = [
+    { x: 700, y: -42, a: -Math.PI / 2 }, { x: 2300, y: -42, a: -Math.PI / 2 },
+    { x: 1400, y: MW + 42, a: Math.PI / 2 }, { x: 3000, y: MW + 42, a: Math.PI / 2 },
+    { x: -42, y: 1700, a: Math.PI }, { x: MW + 42, y: 1100, a: 0 }, { x: MW + 42, y: 2900, a: 0 },
+  ];
+  W.piers = piers;
   W.lots = lots; W.places = places; W.houses = houses; W.trees = trees; W.lamps = lamps; W.placeById = placeById;
 
   // ---------------- geometry helpers ----------------
@@ -148,7 +159,7 @@
 
   // Does a circle hit a building, tree or fountain?
   W.hits = function (x, y, r) {
-    if (x < r || y < r || x > MW - r || y > MW - r) return true;
+    if (x < -54 + r || y < -54 + r || x > MW + 54 - r || y > MW + 54 - r) return true;
     const seen = new Set();
     for (const dx of [-r, r]) for (const dy of [-r, r]) {
       const li = W.lotAt(x + dx, y + dy);
@@ -230,6 +241,15 @@
     // roads
     c.fillStyle = COLORS.asphalt;
     for (let i = 0; i <= N; i++) { c.fillRect(i * P, 0, R, MW); c.fillRect(0, i * P, MW, R); }
+    // wooden piers into the sea
+    for (const p of W.piers) {
+      c.save(); c.translate(p.x, p.y); c.rotate(p.a);
+      c.fillStyle = '#7c4a1e'; c.fillRect(-14, -12, 120, 24);
+      c.strokeStyle = '#5b3412'; c.lineWidth = 1.5;
+      c.beginPath(); for (let k = -6; k < 120; k += 10) { c.moveTo(k, -12); c.lineTo(k, 12); } c.stroke();
+      c.fillStyle = '#3f2a14'; for (const k of [20, 60, 100]) { c.fillRect(k, -15, 5, 5); c.fillRect(k, 10, 5, 5); }
+      c.restore();
+    }
   }
 
   function drawRoadMarks(c) {

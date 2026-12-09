@@ -74,6 +74,17 @@ input { font: inherit; }
 .rbtn.big { width: auto; min-width: 86px; height: 52px; border-radius: 26px; font-size: 15px; font-weight: 800; padding: 0 16px;
   background: #f59e0b; color: #1c1917; border-color: #fde68a; box-shadow: 0 0 0 4px rgba(245,158,11,0.3); animation: pulse 1.4s infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 9px rgba(245,158,11,0.08); } }
+#steer { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: 16px; display: flex; gap: 12px; direction: ltr; }
+#pedals { position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: 16px; display: flex; gap: 12px; align-items: flex-end; direction: ltr; }
+.dbtn { width: 84px; height: 84px; border-radius: 22px; background: rgba(15,23,42,0.72); border: 2px solid rgba(255,255,255,0.32);
+  font-size: 34px; color: #fff; touch-action: none; user-select: none; -webkit-user-select: none; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.dbtn small { font-size: 11px; font-weight: 800; opacity: 0.85; }
+.dbtn.pedal { width: 76px; height: 104px; border-radius: 18px; font-size: 28px; }
+.dbtn.gas { height: 122px; background: rgba(22,101,52,0.75); border-color: #4ade80; }
+.dbtn.brake { background: rgba(127,29,29,0.75); border-color: #f87171; }
+.dbtn.on { transform: scale(0.94); filter: brightness(1.5); }
+body.driving #rbtns { bottom: 152px; }
+body.driving #joyzone, body.driving #joy { display: none; }
 #bbtns { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
 .pill { background: rgba(15,23,42,0.82); border: 1px solid #475569; border-radius: 22px; padding: 9px 16px; font-weight: 800; font-size: 15px; }
 

@@ -145,13 +145,13 @@
         if (db.me.job === 'none') fail('no_job');
         if (now() - db.me.last_pay < 12) fail('too_fast');
         const d = Math.min(Math.max(a.p_dist || 0, 0), 4000);
-        const pay = Math.floor({ taxi: 60 + d * 0.12, delivery: 50 + d * 0.1, medic: 120 + d * 0.08, police: 90 }[db.me.job] || 0);
+        const pay = Math.floor({ taxi: 60 + d * 0.12, delivery: 50 + d * 0.1, medic: 120 + d * 0.08, police: 90, fire: 130 + d * 0.08, garbage: 80 + d * 0.06, bus: 90 + d * 0.06, mechanic: 80 + d * 0.10, fisher: 60 + d * 0.05 }[db.me.job] || 0);
         db.me.money += pay; db.me.last_pay = now(); db.me.jobs_done++;
         return { pay, me: prof() };
       },
       rp_salary() {
         if (now() - db.me.last_salary < 590) fail('too_fast');
-        const pay = ({ police: 250, medic: 250, none: 100 }[db.me.job] || 150) + (db.me.house ? 50 : 0);
+        const pay = ({ police: 250, medic: 250, fire: 250, garbage: 200, bus: 200, none: 100 }[db.me.job] || 150) + (db.me.house ? 50 : 0);
         db.me.money += pay; db.me.last_salary = now();
         return { pay, me: prof() };
       },
@@ -190,7 +190,7 @@
       },
       connect(profile) {
         const names = ['سلطان', 'نورة', 'أبو فهد', 'ريم', 'خالد'];
-        const jobs = ['police', 'taxi', 'none', 'medic', 'delivery'];
+        const jobs = ['police', 'taxi', 'none', 'medic', 'delivery', 'fire', 'bus', 'garbage', 'mechanic', 'fisher'];
         const r = LC.rng(7);
         for (let i = 0; i < names.length; i++) {
           const p = LC.randomSidewalk(r, 0, 0, 0);

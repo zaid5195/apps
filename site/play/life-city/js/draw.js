@@ -18,7 +18,7 @@
     { shirt: '#65a30d', skin: '#ffdbac', head: 2, hair: '#b91c1c' },
     { shirt: '#be123c', skin: '#c68642', head: 4, hair: '#b91c1c' },
   ];
-  const UNIFORM = { police: '#1e3a8a', medic: '#f8fafc', taxi: null, delivery: '#c2410c' };
+  const UNIFORM = { police: '#1e3a8a', medic: '#f8fafc', taxi: null, delivery: '#c2410c', fire: '#7f1d1d', garbage: '#f97316', bus: '#1e40af', mechanic: '#475569', fisher: '#0e7490' };
 
   LC.drawPerson = function (c, x, y, a, skinIdx, walk, job) {
     const s = LC.SKINS[(skinIdx | 0) % LC.SKINS.length];
@@ -41,6 +41,7 @@
     c.strokeStyle = 'rgba(0,0,0,0.25)'; c.lineWidth = 1; c.stroke();
     if (job === 'police') { c.fillStyle = '#facc15'; c.beginPath(); c.arc(2, -5, 1.6, 0, 7); c.fill(); }
     if (job === 'medic') { c.fillStyle = '#ef4444'; c.fillRect(-1, -4, 2, 8); c.fillRect(-4, -1, 8, 2); }
+    if (job === 'fire' || job === 'garbage') { c.fillStyle = '#facc15'; c.fillRect(-6, -9, 2, 18); c.fillRect(3, -9, 2, 18); }
     // head
     c.fillStyle = s.skin;
     c.beginPath(); c.arc(1.5, 0, 6.2, 0, 7); c.fill();
@@ -56,17 +57,22 @@
     c.restore();
   };
 
+  // Speeds in px/s (10 px ≈ 1 m). Kept moderate so the city stays drivable on a phone.
   LC.VEH = {
-    car_city: { name: 'سيدان صغيرة', emoji: '🚙', price: 1500, color: '#3b82f6', L: 46, Wd: 22, max: 250, acc: 230, turn: 2.7 },
-    car_sport: { name: 'سيارة رياضية', emoji: '🏎️', price: 7000, color: '#dc2626', L: 48, Wd: 22, max: 360, acc: 330, turn: 3.0, sport: true },
-    car_jeep: { name: 'جيب صحراوي', emoji: '🚙', price: 12000, color: '#4d7c0f', L: 54, Wd: 27, max: 310, acc: 270, turn: 2.6, jeep: true },
-    car_super: { name: 'سوبر كار', emoji: '🏎️', price: 20000, color: '#f59e0b', L: 50, Wd: 23, max: 460, acc: 430, turn: 3.3, sport: true },
-    taxi: { name: 'تاكسي', emoji: '🚕', color: '#facc15', L: 46, Wd: 22, max: 280, acc: 250, turn: 2.8, job: 'taxi', taxi: true },
-    van: { name: 'فان التوصيل', emoji: '🚚', color: '#ea580c', L: 56, Wd: 27, max: 240, acc: 210, turn: 2.4, job: 'delivery', van: true },
-    police: { name: 'دورية شرطة', emoji: '🚓', color: '#f8fafc', L: 48, Wd: 23, max: 360, acc: 340, turn: 3.0, job: 'police', lights: true },
-    ambulance: { name: 'إسعاف', emoji: '🚑', color: '#f8fafc', L: 58, Wd: 27, max: 310, acc: 270, turn: 2.6, job: 'medic', lights: true, van: true, cross: true },
+    car_city: { name: 'سيدان صغيرة', emoji: '🚙', price: 1500, color: '#3b82f6', L: 46, Wd: 22, max: 150, acc: 140, turn: 2.6 },
+    car_sport: { name: 'سيارة رياضية', emoji: '🏎️', price: 7000, color: '#dc2626', L: 48, Wd: 22, max: 205, acc: 200, turn: 2.8, sport: true },
+    car_jeep: { name: 'جيب صحراوي', emoji: '🚙', price: 12000, color: '#4d7c0f', L: 54, Wd: 27, max: 180, acc: 165, turn: 2.5, jeep: true },
+    car_super: { name: 'سوبر كار', emoji: '🏎️', price: 20000, color: '#f59e0b', L: 50, Wd: 23, max: 250, acc: 250, turn: 3.0, sport: true },
+    taxi: { name: 'تاكسي', emoji: '🚕', color: '#facc15', L: 46, Wd: 22, max: 160, acc: 150, turn: 2.7, job: 'taxi', taxi: true },
+    van: { name: 'فان التوصيل', emoji: '🚚', color: '#ea580c', L: 56, Wd: 27, max: 145, acc: 130, turn: 2.3, job: 'delivery', van: true },
+    police: { name: 'دورية شرطة', emoji: '🚓', color: '#f8fafc', L: 48, Wd: 23, max: 205, acc: 200, turn: 2.9, job: 'police', lights: true },
+    ambulance: { name: 'إسعاف', emoji: '🚑', color: '#f8fafc', L: 58, Wd: 27, max: 185, acc: 165, turn: 2.5, job: 'medic', lights: true, van: true, cross: true },
+    firetruck: { name: 'سيارة إطفاء', emoji: '🚒', color: '#dc2626', L: 66, Wd: 28, max: 170, acc: 140, turn: 2.2, job: 'fire', lights: true, kind: 'fire' },
+    bus: { name: 'باص', emoji: '🚌', color: '#f8fafc', L: 86, Wd: 28, max: 140, acc: 110, turn: 1.9, job: 'bus', kind: 'bus' },
+    garbage: { name: 'سيارة النظافة', emoji: '🚛', color: '#15803d', L: 62, Wd: 28, max: 130, acc: 110, turn: 2.1, job: 'garbage', kind: 'garbage' },
+    tow: { name: 'سطحة', emoji: '🛻', color: '#f59e0b', L: 60, Wd: 27, max: 170, acc: 145, turn: 2.3, job: 'mechanic', kind: 'tow' },
   };
-  LC.JOB_VEH = { taxi: 'taxi', delivery: 'van', police: 'police', medic: 'ambulance' };
+  LC.JOB_VEH = { taxi: 'taxi', delivery: 'van', police: 'police', medic: 'ambulance', fire: 'firetruck', bus: 'bus', garbage: 'garbage', mechanic: 'tow' };
   const AI_COLORS = ['#e5e7eb', '#111827', '#9ca3af', '#7f1d1d', '#1e3a8a', '#065f46', '#f5f5f4', '#92400e', '#334155'];
   LC.AI_COLORS = AI_COLORS;
 
@@ -88,7 +94,9 @@
     c.fillStyle = col; rr(c, -L / 2, -W / 2, L, W, d.van ? 4 : 7); c.fill();
     c.strokeStyle = 'rgba(0,0,0,0.35)'; c.lineWidth = 1; c.stroke();
     if (type === 'police') { c.fillStyle = '#1e3a8a'; c.fillRect(-L * 0.18, -W / 2, L * 0.36, W); }
-    if (d.van) {
+    if (d.kind) {
+      drawSpecial(c, d, L, W, o);
+    } else if (d.van) {
       // cab in front, cargo box behind
       c.fillStyle = 'rgba(0,0,0,0.12)'; c.fillRect(-L / 2 + 2, -W / 2 + 2, L * 0.62, W - 4);
       c.fillStyle = '#7dd3fc'; rr(c, L * 0.2, -W / 2 + 3, 7, W - 6, 2); c.fill();
@@ -124,6 +132,40 @@
     }
     c.restore();
   };
+
+  // fire truck, bus, garbage truck and tow truck (front is +x)
+  function drawSpecial(c, d, L, W, o) {
+    const cab = d.kind === 'bus' ? 0 : L * 0.24;
+    if (d.kind === 'bus') {
+      c.fillStyle = '#1d4ed8'; c.fillRect(-L / 2, -W / 2, L, 4); c.fillRect(-L / 2, W / 2 - 4, L, 4);
+      c.fillStyle = '#7dd3fc'; for (let x = -L / 2 + 8; x < L / 2 - 14; x += 12) { c.fillRect(x, -W / 2 + 1, 9, 3); c.fillRect(x, W / 2 - 4, 9, 3); }
+      c.fillStyle = '#0c4a6e'; rr(c, L / 2 - 9, -W / 2 + 3, 6, W - 6, 2); c.fill();
+      c.fillStyle = '#e2e8f0'; c.fillRect(-L * 0.3, -6, 14, 12); c.fillRect(L * 0.05, -6, 14, 12); // roof vents
+      return;
+    }
+    // cab
+    c.fillStyle = 'rgba(0,0,0,0.12)'; c.fillRect(L / 2 - cab, -W / 2 + 2, cab - 2, W - 4);
+    c.fillStyle = '#7dd3fc'; rr(c, L / 2 - 9, -W / 2 + 3, 6, W - 6, 2); c.fill();
+    const bx = -L / 2 + 2, bw = L - cab - 6;
+    if (d.kind === 'fire') {
+      c.fillStyle = '#9ca3af'; c.fillRect(bx, -4, bw, 8);
+      c.strokeStyle = '#e5e7eb'; c.lineWidth = 1.5; c.beginPath();
+      for (let x = bx + 4; x < bx + bw; x += 6) { c.moveTo(x, -4); c.lineTo(x, 4); }
+      c.stroke();
+      c.fillStyle = '#fef08a'; c.fillRect(bx, -W / 2, bw, 2); c.fillRect(bx, W / 2 - 2, bw, 2);
+    } else if (d.kind === 'garbage') {
+      c.fillStyle = '#166534'; c.fillRect(bx, -W / 2 + 2, bw, W - 4);
+      c.strokeStyle = 'rgba(0,0,0,0.3)'; c.lineWidth = 1; c.beginPath();
+      for (let x = bx + 6; x < bx + bw; x += 7) { c.moveTo(x, -W / 2 + 3); c.lineTo(x, W / 2 - 3); }
+      c.stroke();
+      c.fillStyle = '#f8fafc'; c.font = 'bold 9px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('♻', bx + bw / 2, 0);
+    } else if (d.kind === 'tow') {
+      c.fillStyle = '#57534e'; c.fillRect(bx, -W / 2 + 2, bw, W - 4);
+      c.fillStyle = '#1c1917'; c.fillRect(bx - 4, -2, bw * 0.6, 4);
+      c.fillStyle = '#facc15'; for (let x = bx + 2; x < bx + bw; x += 10) c.fillRect(x, -W / 2 + 2, 5, 2);
+      c.fillStyle = '#fb923c'; c.beginPath(); c.arc(L / 2 - cab / 2, 0, 3, 0, 7); c.fill();
+    }
+  }
 
   // headlight cones for the night (drawn with 'destination-out' on the dark layer)
   LC.carLight = function (c, x, y, a, type) {

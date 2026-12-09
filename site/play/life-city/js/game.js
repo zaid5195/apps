@@ -53,8 +53,14 @@
     taxi: { name: 'سواق تاكسي', emoji: '🚕', desc: 'وصّل الزبائن لوجهاتهم. المشوار: 60$ وأكثر حسب المسافة.', place: 'taxi' },
     delivery: { name: 'مندوب توصيل', emoji: '📦', desc: 'استلم الطلب من شركة التوصيل ووصّله للبيت.', place: 'depot' },
     police: { name: 'شرطي', emoji: '👮', desc: 'دوريات بالمدينة، وتقدر تخالف وتسجن اللاعبين. راتب 250$.', place: 'police' },
-    medic: { name: 'مسعف', emoji: '🚑', desc: 'أسعف المصابين ووصّلهم المستشفى. راتب 250$.', place: 'hospital' },
+    medic: { name: 'مسعف', emoji: '🚑', desc: 'أسعف المصابين ووصّلهم المستشفى. راتب 250$.', place: 'hospital', gov: true },
+    fire: { name: 'إطفائي', emoji: '🚒', desc: 'اطفِ الحرائق بالمدينة بسيارة الإطفاء. راتب 250$.', place: 'firestation', gov: true },
+    bus: { name: 'سواق باص', emoji: '🚌', desc: 'وقّف عند محطات الباص ونزّل الركاب. راتب 200$.', place: 'busstation', gov: true },
+    garbage: { name: 'عامل نظافة', emoji: '🧹', desc: 'اجمع الزبالة من الحاويات وفرّغها بالشركة. راتب 200$.', place: 'cleaning', gov: true },
+    mechanic: { name: 'ميكانيكي', emoji: '🔧', desc: 'صلّح السيارات الخربانة بالشوارع بسيارة السحب.', place: 'garage' },
+    fisher: { name: 'صياد', emoji: '🎣', desc: 'صِد السمك من أرصفة البحر وبيعه بسوق السمك.', place: 'fishmarket' },
   };
+  JOBS.police.gov = true;
 
   // ---------------- sound (generated, no files) ----------------
   let audio = null, sirenOsc = null;
@@ -193,6 +199,17 @@
   const joyEnd = (e) => { if (e.pointerId !== joy.id) return; joy.id = null; joy.x = joy.y = 0; jb.classList.add('hidden'); };
   jz.addEventListener('pointerup', joyEnd); jz.addEventListener('pointercancel', joyEnd);
 
+  // driving pedals and steering buttons (held down)
+  const pedal = { gas: false, brake: false, left: false, right: false };
+  for (const [id, k] of [['btn-gas', 'gas'], ['btn-brake', 'brake'], ['btn-left', 'left'], ['btn-right', 'right']]) {
+    const b = $(id);
+    const on = (e) => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (_) {} pedal[k] = true; b.classList.add('on'); };
+    const off = () => { pedal[k] = false; b.classList.remove('on'); };
+    b.addEventListener('pointerdown', on);
+    b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off); b.addEventListener('lostpointercapture', off);
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
   function inputVec() {
     let x = joy.x, y = joy.y, kb = false;
     if (keys.has('arrowleft') || keys.has('a')) { x = -1; kb = true; }
@@ -225,7 +242,7 @@
       const center = road * P + R / 2;
       const x = horiz ? along : laneOff(dir, center), y = horiz ? laneOff(dir, center) : along;
       if (near) { const d = Math.hypot(x - near.x, y - near.y); if (d < 520 || d > 1300) continue; }
-      Object.assign(c, { x, y, dir, a: DA[dir], v: 0, max: 90 + rand() * 60, color: LC.AI_COLORS[(rand() * LC.AI_COLORS.length) | 0], lastK: '', plan: null, type: rand() < 0.12 ? 'van' : rand() < 0.1 ? 'taxi' : 'car_city' });
+      Object.assign(c, { x, y, dir, a: DA[dir], v: 0, max: 70 + rand() * 40, color: LC.AI_COLORS[(rand() * LC.AI_COLORS.length) | 0], lastK: '', plan: null, type: rand() < 0.12 ? 'van' : rand() < 0.1 ? 'taxi' : 'car_city' });
       return c;
     }
     return c;
@@ -368,7 +385,11 @@
     const d = LC.VEH[c.type];
     const maxV = d.max * (c.dmg > 0.75 ? 0.6 : 1) * (needsLow() ? 0.8 : 1);
     let throttle = 0, steer = 0;
-    if (iv.kb) {
+    if (pedal.gas || pedal.brake || pedal.left || pedal.right) {
+      steer = (pedal.right ? 1 : 0) - (pedal.left ? 1 : 0);
+      if (pedal.gas) throttle = 1;
+      else if (pedal.brake) throttle = -1;
+    } else if (iv.kb) {
       throttle = -iv.y; steer = iv.x;
       if (throttle < 0 && c.v > 0) steer = iv.x;
     } else if (iv.m > 0.18) {
@@ -449,9 +470,23 @@
     else if (me.job === 'delivery') setMission({ job: 'delivery', stage: 'load', target: LC.placeById.depot });
     else if (me.job === 'medic') setMission({ job: 'medic', stage: 'call', target: LC.randomSidewalk(rand, f.x, f.y, 500), npc: (rand() * 12) | 0, treat: 0 });
     else if (me.job === 'police') setMission({ job: 'police', stage: 'patrol', target: LC.randomSidewalk(rand, f.x, f.y, 600) });
+    else if (me.job === 'fire') setMission({ job: 'fire', stage: 'fire', target: LC.randomSidewalk(rand, f.x, f.y, 700), hold: 0, from: LC.placeById.firestation });
+    else if (me.job === 'bus') {
+      const stops = []; let px = f.x, py = f.y;
+      for (let i = 0; i < 4; i++) { const t = LC.randomSidewalk(rand, px, py, 600); stops.push(t); px = t.x; py = t.y; }
+      setMission({ job: 'bus', stage: 'stop', stops, i: 0, target: stops[0], hold: 0, route: 0, last: { x: f.x, y: f.y } });
+    }
+    else if (me.job === 'garbage') {
+      const bins = []; let px = f.x, py = f.y;
+      for (let i = 0; i < 3; i++) { const t = LC.randomSidewalk(rand, px, py, 450); bins.push(t); px = t.x; py = t.y; }
+      setMission({ job: 'garbage', stage: 'bin', bins, i: 0, target: bins[0], hold: 0, route: 0, last: { x: f.x, y: f.y } });
+    }
+    else if (me.job === 'mechanic') setMission({ job: 'mechanic', stage: 'broken', target: LC.randomSidewalk(rand, f.x, f.y, 600), hold: 0, from: { x: f.x, y: f.y }, color: ['#ef4444', '#3b82f6', '#eab308', '#a855f7', '#10b981'][(rand() * 5) | 0] });
+    else if (me.job === 'fisher') { const pr = LC.piers[(rand() * LC.piers.length) | 0]; setMission({ job: 'fisher', stage: 'pier', target: { x: pr.x, y: pr.y, a: pr.a }, hold: 0, fish: 0 }); }
   }
   function needVehicle() {
-    const want = LC.JOB_VEH[me.job];
+    const want = me && LC.JOB_VEH[me.job];
+    if (!want) return false;
     return !(inCar && myCar && myCar.type === want);
   }
   function renderMission() {
@@ -459,7 +494,7 @@
     if (!m) { box.classList.add('hidden'); return; }
     let t = '';
     const vt = LC.VEH[LC.JOB_VEH[m.job]];
-    if (needVehicle()) t = 'اركب ' + vt.emoji + ' ' + vt.name + ' عشان تشتغل';
+    if (vt && needVehicle()) t = 'اركب ' + vt.emoji + ' ' + vt.name + ' عشان تشتغل';
     else if (m.stage === 'pick') t = '🙋 روح للزبون اللي ينتظرك';
     else if (m.stage === 'drop') t = '🚕 وصّل الزبون لوجهته';
     else if (m.stage === 'load') t = '📦 استلم الطلب من شركة التوصيل';
@@ -468,8 +503,15 @@
     else if (m.stage === 'treat') t = '🩺 جاري الإسعاف… ' + Math.ceil(2.5 - m.treat) + ' ث';
     else if (m.stage === 'hospital') t = '🏥 وصّل المصاب للمستشفى';
     else if (m.stage === 'patrol') t = '🚓 دورية: روح للنقطة المحددة';
+    else if (m.stage === 'fire') t = m.hold > 0 ? '💦 جاري الإطفاء… ' + Math.ceil(4 - m.hold) + ' ث' : '🔥 حريق! روح اطفيه';
+    else if (m.stage === 'stop') t = m.hold > 0 ? '🚏 الركاب ينزلون ويركبون…' : '🚌 روح للمحطة ' + (m.i + 1) + ' من ' + m.stops.length + ' ووقّف';
+    else if (m.stage === 'bin') t = m.hold > 0 ? '🗑️ جاري تفريغ الحاوية…' : '🗑️ اجمع الزبالة: حاوية ' + (m.i + 1) + ' من ' + m.bins.length;
+    else if (m.stage === 'dump') t = '🏭 فرّغ الزبالة بشركة النظافة';
+    else if (m.stage === 'broken') t = m.hold > 0 ? '🔧 جاري التصليح… ' + Math.ceil(3 - m.hold) + ' ث' : '🚗 سيارة خربانة تحتاج تصليح';
+    else if (m.stage === 'pier') t = m.hold > 0 ? '🎣 تصطاد… ' + Math.ceil(6 - m.hold) + ' ث' : '🎣 روح لرصيف الصيد على البحر (مشي)';
+    else if (m.stage === 'sell') t = '🐟 معك ' + m.fish + ' سمكات، بعهم بسوق السمك';
     const f = focus();
-    if (m.target && !needVehicle() && m.stage !== 'treat') t += ' — ' + Math.round(dist(f, m.target) / 10) + 'م';
+    if (m.target && !needVehicle() && m.stage !== 'treat' && !(m.hold > 0)) t += ' — ' + Math.round(dist(f, m.target) / 10) + 'م';
     box.textContent = t; box.classList.remove('hidden');
   }
   function arrived(r) {
@@ -490,6 +532,32 @@
     }
     else if (m.stage === 'hospital' && arrived(90)) finishTrip(dist(m.from, m.target));
     else if (m.stage === 'patrol' && arrived(80)) finishTrip(0);
+    else if (m.stage === 'fire') {
+      if (arrived(110)) { m.hold += dt; if (m.hold >= 4) { toast('🔥 طفيت الحريق!', 'good'); finishTrip(dist(m.from, m.target)); } }
+      else m.hold = 0;
+    }
+    else if (m.stage === 'stop' || m.stage === 'bin') {
+      if (arrived(80) && Math.abs(myCar.v) < 20) {
+        m.hold += dt;
+        if (m.hold >= 1.5) {
+          m.route += dist(m.last, m.target); m.last = { x: m.target.x, y: m.target.y }; m.hold = 0; m.i++;
+          const list = m.stops || m.bins;
+          if (m.i < list.length) { m.target = list[m.i]; toast(m.job === 'bus' ? '🚏 ركاب جدد ركبوا' : '🗑️ تم', 'good'); }
+          else if (m.job === 'bus') finishTrip(m.route);
+          else { m.stage = 'dump'; m.target = LC.placeById.cleaning; toast('🚛 الشاحنة مليانة، روح الشركة', 'good'); }
+        }
+      } else m.hold = 0;
+    }
+    else if (m.stage === 'dump' && arrived(100)) finishTrip(m.route + dist(m.last, m.target));
+    else if (m.stage === 'broken') {
+      if (arrived(90)) { m.hold += dt; if (m.hold >= 3) { toast('🔧 صلّحت السيارة!', 'good'); finishTrip(dist(m.from, m.target)); } }
+      else m.hold = 0;
+    }
+    else if (m.stage === 'pier') {
+      if (!inCar && dist(player, m.target) < 40) { m.hold += dt; if (m.hold >= 6) { m.fish = 2 + ((rand() * 4) | 0); m.stage = 'sell'; m.hold = 0; m.from = { x: m.target.x, y: m.target.y }; m.target = LC.placeById.fishmarket; toast('🐟 صدت ' + m.fish + ' سمكات!', 'good'); } }
+      else m.hold = 0;
+    }
+    else if (m.stage === 'sell' && dist(focus(), m.target) < 100) finishTrip(dist(m.from, m.target) + m.fish * 300);
   }
   async function finishTrip(d) {
     if (payBusy) return;
@@ -517,7 +585,7 @@
       closeSheet(); closePhone();
       if (job === 'none') { setMission(null); toast('تركت الوظيفة'); return; }
       toast('🎉 صرت ' + JOBS[job].name + '!', 'good');
-      spawnCar(LC.JOB_VEH[job]);
+      if (LC.JOB_VEH[job]) spawnCar(LC.JOB_VEH[job]);
       startMission();
     } catch (e) { fail(e); }
   }
@@ -674,6 +742,10 @@
     cb.classList.toggle('hidden', !(inCar || canEnter));
     cb.textContent = inCar ? '🚶' : '🚗';
     $('btn-horn').classList.toggle('hidden', !inCar);
+    document.body.classList.toggle('driving', inCar);
+    $('steer').classList.toggle('hidden', !inCar);
+    $('pedals').classList.toggle('hidden', !inCar);
+    if (!inCar) for (const k in pedal) pedal[k] = false; else { joy.x = joy.y = 0; joy.id = null; }
     $('btn-siren').classList.toggle('hidden', !(inCar && LC.VEH[myCar.type].lights));
   }
 
@@ -689,24 +761,33 @@
     if (pl.id === 'depot') return workHere('delivery');
     if (pl.id === 'police') return policeMenu();
     if (pl.id === 'hospital') return hospitalMenu();
+    if (pl.id === 'firestation') return workHere('fire');
+    if (pl.id === 'busstation') return workHere('bus');
+    if (pl.id === 'cleaning') return workHere('garbage');
+    if (pl.id === 'fishmarket') return workHere('fisher');
   }
   function jobMenu() {
     const nodes = [el('div', { class: 'note' }, 'اختر وظيفتك. بعد ما تختار تطلع لك مركبة العمل جنبك وتبدأ المهمات. الراتب يوصل كل 10 دقايق.')];
-    const list = el('div', { class: 'list' });
-    for (const k of ['taxi', 'delivery', 'police', 'medic']) {
-      list.append(item({ em: JOBS[k].emoji, title: JOBS[k].name + (me.job === k ? ' ✅' : ''), sub: JOBS[k].desc, cls: me.job === k ? 'on' : '', onClick: () => chooseJob(k) }));
-    }
-    if (me.job !== 'none') list.append(item({ em: '🚫', title: 'اترك الوظيفة', onClick: () => chooseJob('none') }));
-    nodes.push(list);
+    const add = (title, keys) => {
+      const list = el('div', { class: 'list' });
+      for (const k of keys) list.append(item({ em: JOBS[k].emoji, title: JOBS[k].name + (me.job === k ? ' ✅' : ''), sub: JOBS[k].desc, cls: me.job === k ? 'on' : '', onClick: () => chooseJob(k) }));
+      nodes.push(el('div', { class: 'note', style: 'font-weight:700;margin-top:8px' }, title), list);
+    };
+    const keys = Object.keys(JOBS).filter((k) => k !== 'none');
+    add('🏛️ وظائف حكومية', keys.filter((k) => JOBS[k].gov));
+    add('🧰 وظائف مدنية', keys.filter((k) => !JOBS[k].gov));
+    if (me.job !== 'none') nodes.push(el('div', { class: 'list' }, item({ em: '🚫', title: 'اترك الوظيفة', onClick: () => chooseJob('none') })));
     openSheet('🏛️ البلدية — الوظائف', nodes);
   }
   function workHere(job) {
-    const j = JOBS[job];
+    const j = JOBS[job], vt = LC.JOB_VEH[job];
     openSheet(j.emoji + ' ' + j.name, [
       el('div', { class: 'note' }, j.desc),
-      me.job === job
-        ? el('button', { class: 'btn big green', onclick: () => { closeSheet(); spawnCar(LC.JOB_VEH[job]); if (!mission) startMission(); } }, LC.VEH[LC.JOB_VEH[job]].emoji + ' طلّع مركبة العمل')
-        : el('button', { class: 'btn big green', onclick: () => chooseJob(job) }, '💼 اشتغل هنا'),
+      me.job !== job
+        ? el('button', { class: 'btn big green', onclick: () => chooseJob(job) }, '💼 اشتغل هنا')
+        : vt
+          ? el('button', { class: 'btn big green', onclick: () => { closeSheet(); spawnCar(vt); if (!mission) startMission(); } }, LC.VEH[vt].emoji + ' طلّع مركبة العمل')
+          : el('button', { class: 'btn big green', onclick: () => { closeSheet(); startMission(); } }, '🔄 مهمة جديدة'),
     ]);
   }
   function foodMenu(pl) {
@@ -727,7 +808,7 @@
     for (const k of ['car_city', 'car_sport', 'car_jeep', 'car_super']) {
       const v = LC.VEH[k], owned = me.cars.indexOf(k) >= 0;
       list.append(item({
-        em: v.emoji, title: v.name + (owned ? ' ✅' : ''), sub: 'السرعة ' + Math.round(v.max / 4.6) + ' كم/س', price: owned ? 'طلّعها' : money(v.price),
+        em: v.emoji, title: v.name + (owned ? ' ✅' : ''), sub: 'السرعة ' + Math.round(v.max / 2) + ' كم/س', price: owned ? 'طلّعها' : money(v.price),
         onClick: async () => {
           if (owned) { closeSheet(); return spawnCar(k); }
           try { setMe(await net.rpc('rp_buy', { p_item: k })); sfx.cash(); toast('🎉 مبروك السيارة الجديدة!', 'good', 3500); closeSheet(); spawnCar(k); }
@@ -745,6 +826,7 @@
         if (!myCar || dmg < 1) return toast('سيارتك سليمة 👌');
         try { setMe(await net.rpc('rp_buy', { p_item: 'repair' })); myCar.dmg = 0; sfx.cash(); toast('🔧 صارت مثل الجديدة', 'good'); closeSheet(); } catch (e) { fail(e); }
       } }, '🔧 تصليح — $150'),
+      el('button', { class: 'btn big blue', onclick: () => { closeSheet(); workHere('mechanic'); } }, me.job === 'mechanic' ? '🔧 شغلي كميكانيكي' : '🧰 اشتغل ميكانيكي'),
     ]);
   }
   function estateMenu() {
@@ -896,7 +978,7 @@
   function phoneCars() {
     const list = el('div', { class: 'list' });
     const types = me.cars.slice();
-    if (me.job !== 'none') types.unshift(LC.JOB_VEH[me.job]);
+    if (LC.JOB_VEH[me.job]) types.unshift(LC.JOB_VEH[me.job]);
     if (!types.length) list.append(el('div', { class: 'note' }, 'ما عندك سيارة. اشتغل واجمع فلوس، واشتر من معرض السيارات 🚗 (أرخص سيارة $1,500)'));
     for (const t of types) {
       const v = LC.VEH[t];
@@ -911,7 +993,7 @@
     if (me.job === 'none') nodes.push(el('div', { class: 'note' }, 'تبي وظيفة؟ روح 🏛️ البلدية في وسط المدينة.'), el('button', { class: 'btn big blue', onclick: () => { const p = LC.placeById.hall; waypoint = { x: p.x, y: p.y, label: 'البلدية' }; closePhone(); } }, '📍 دلّني على البلدية'));
     else {
       nodes.push(el('div', { class: 'note' }, j.desc));
-      nodes.push(el('button', { class: 'btn big green', onclick: () => { closePhone(); spawnCar(LC.JOB_VEH[me.job]); if (!mission) startMission(); } }, '🚗 طلّع مركبة العمل'));
+      if (LC.JOB_VEH[me.job]) nodes.push(el('button', { class: 'btn big green', onclick: () => { closePhone(); spawnCar(LC.JOB_VEH[me.job]); if (!mission) startMission(); } }, '🚗 طلّع مركبة العمل'));
       nodes.push(el('div', { class: 'row2' }, el('button', { class: 'btn', onclick: () => { closePhone(); startMission(); toast('🔄 مهمة جديدة'); } }, '🔄 مهمة ثانية'), el('button', { class: 'btn red', onclick: () => chooseJob('none') }, 'اترك الوظيفة')));
     }
     phoneShow('💼 وظيفتي', nodes);
@@ -969,6 +1051,40 @@
     LC.roundRect(ctx, x - w / 2, y - 9, w, 18, 8); ctx.fill();
     ctx.fillStyle = color || '#fff'; ctx.fillText(text, x, y + 1);
   }
+  function emo(e, x, y, size) {
+    ctx.font = (size || 20) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(e, x, y);
+  }
+  function drawJobProps(m, t) {
+    const x = m.target.x, y = m.target.y;
+    if (m.stage === 'fire') {
+      const k = Math.max(0.25, 1 - m.hold / 4);
+      ctx.fillStyle = 'rgba(40,40,40,0.35)'; ctx.beginPath(); ctx.arc(x + 10, y - 14, 26 * k, 0, 7); ctx.fill();
+      for (let i = 0; i < 5; i++) {
+        const fx = x + Math.cos(i * 1.3) * 12, fy = y + Math.sin(i * 1.7) * 8, fl = 1 + Math.sin(t * 12 + i) * 0.25;
+        ctx.fillStyle = i % 2 ? 'rgba(249,115,22,0.9)' : 'rgba(250,204,21,0.9)';
+        ctx.beginPath(); ctx.arc(fx, fy, 9 * k * fl, 0, 7); ctx.fill();
+      }
+      if (m.hold > 0 && myCar) {
+        ctx.strokeStyle = 'rgba(125,211,252,0.85)'; ctx.lineWidth = 5; ctx.setLineDash([6, 5]); ctx.lineDashOffset = -t * 60;
+        ctx.beginPath(); ctx.moveTo(myCar.x, myCar.y); ctx.lineTo(x, y); ctx.stroke(); ctx.setLineDash([]);
+      }
+      bubble('🔥 حريق!', x, y - 22);
+    } else if (m.stage === 'stop') {
+      ctx.fillStyle = '#1e40af'; ctx.fillRect(x - 3, y - 26, 6, 26); emo('🚏', x, y - 30, 22);
+      for (let i = 0; i < 3; i++) LC.drawPerson(ctx, x + 14 + i * 12, y - 4, Math.PI / 2, (m.i * 3 + i) % 12, 0);
+    } else if (m.stage === 'bin') {
+      ctx.fillStyle = '#166534'; ctx.fillRect(x - 10, y - 12, 20, 22); ctx.fillStyle = '#14532d'; ctx.fillRect(x - 12, y - 14, 24, 5);
+      emo('🗑️', x, y - 26, 18);
+    } else if (m.stage === 'broken') {
+      LC.drawCar(ctx, x, y, 0.2, 'car_city', { color: m.color });
+      if (((t * 3) | 0) % 2) { ctx.fillStyle = 'rgba(251,191,36,0.9)'; for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(x + 14 * s, y + 6 * s, 4, 0, 7); ctx.fill(); } }
+      ctx.fillStyle = 'rgba(120,120,120,' + (0.3 + Math.sin(t * 5) * 0.15) + ')'; ctx.beginPath(); ctx.arc(x + 12, y - 12 - (t * 10 % 10), 9, 0, 7); ctx.fill();
+      bubble(m.hold > 0 ? '🔧…' : '🚗 خربانة', x, y - 24);
+    } else if (m.stage === 'pier') {
+      const pa = m.target.a || 0; emo('🐟', x + Math.cos(pa) * 70 + Math.sin(t * 2) * 12, y + Math.sin(pa) * 70 + Math.cos(t * 2) * 12, 16);
+      if (m.hold > 0) bubble('🎣 ' + Math.ceil(6 - m.hold), player.x, player.y - 26);
+    }
+  }
   function bubble(text, x, y) {
     ctx.font = '13px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const w = Math.min(220, ctx.measureText(text).width + 16);
@@ -1013,6 +1129,7 @@
         if (m.stage === 'pick') { LC.drawPerson(ctx, m.target.x, m.target.y, Math.PI / 2, m.npc, 0); bubble('🙋 تاكسي!', m.target.x, m.target.y - 8); }
         else { LC.drawPerson(ctx, m.target.x, m.target.y, 0.3, m.npc, 0); ctx.fillStyle = 'rgba(220,38,38,0.5)'; ctx.beginPath(); ctx.arc(m.target.x + 8, m.target.y + 6, 8, 0, 7); ctx.fill(); bubble('🤕 ساعدوني', m.target.x, m.target.y - 8); }
       }
+      if (mission && mission.target && vis(mission.target.x, mission.target.y, 80)) drawJobProps(mission, t);
     }
     for (const pd of peds) if (vis(pd.x, pd.y, 20)) LC.drawPerson(ctx, pd.x, pd.y, pd.a, pd.skin, pd.walk);
     for (const c of ai) if (vis(c.x, c.y, 40)) LC.drawCar(ctx, c.x, c.y, c.a, c.type, { color: c.type === 'car_city' ? c.color : null, brake: c.v < c.max * 0.5 });
@@ -1264,7 +1381,7 @@
     player.x = spawn.x; player.y = spawn.y; player.a = -Math.PI / 2;
     cam.x = player.x; cam.y = player.y;
     net.connect(me);
-    if (me.job !== 'none') { spawnCar(LC.JOB_VEH[me.job]); startMission(); }
+    if (me.job !== 'none') { if (LC.JOB_VEH[me.job]) spawnCar(LC.JOB_VEH[me.job]); startMission(); }
     else if (me.cars.length) spawnCar(me.cars[me.cars.length - 1]);
     addChat(null, '👋 أهلًا ' + me.name + '! ' + (me.job === 'none' ? 'روح 🏛️ البلدية عشان تختار وظيفة.' : 'بالتوفيق في شغلك.'), true);
     if (me.job === 'none') waypoint = { x: LC.placeById.hall.x, y: LC.placeById.hall.y, label: 'البلدية' };
