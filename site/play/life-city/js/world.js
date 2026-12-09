@@ -434,10 +434,14 @@
     // lamp posts
     c.fillStyle = '#1f2937';
     for (const l of lamps) if (l.x > x0 - 10 && l.x < x0 + CH + 10 && l.y > y0 - 10 && l.y < y0 + CH + 10) { c.beginPath(); c.arc(l.x, l.y, 3.5, 0, 7); c.fill(); }
+    for (const fn of W.chunkDrawers) fn(c, x0, y0, CH);
     return cv;
   }
 
   // Draws the part of the city inside the camera rectangle.
+  W.chunkDrawers = [];   // extra map parts (the army base) draw themselves into the chunks
+  W.mapDrawers = [];
+  W.WORLD = MW;          // size of the square the map pictures cover
   W.drawStatic = function (ctx, vx0, vy0, vx1, vy1) {
     const ix0 = Math.floor(vx0 / CH), iy0 = Math.floor(vy0 / CH), ix1 = Math.floor(vx1 / CH), iy1 = Math.floor(vy1 / CH);
     for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) {
@@ -457,11 +461,11 @@
     const cv = document.createElement('canvas');
     cv.width = cv.height = size;
     const c = cv.getContext('2d');
-    const s = size / MW;
+    const s = size / W.WORLD;
     c.fillStyle = '#1e6f8f'; c.fillRect(0, 0, size, size);
-    c.fillStyle = '#3f7d3a'; c.fillRect(0, 0, size, size);
+    c.fillStyle = '#3f7d3a'; c.fillRect(0, 0, MW * s, MW * s);
     c.fillStyle = '#4b5563';
-    for (let i = 0; i <= N; i++) { c.fillRect(i * P * s, 0, R * s, size); c.fillRect(0, i * P * s, size, R * s); }
+    for (let i = 0; i <= N; i++) { c.fillRect(i * P * s, 0, R * s, MW * s); c.fillRect(0, i * P * s, MW * s, R * s); }
     for (const lot of lots) {
       if (lot.kind === 'park') { c.fillStyle = '#22c55e'; c.fillRect(lot.x0 * s, lot.y0 * s, (lot.x1 - lot.x0) * s, (lot.y1 - lot.y0) * s); }
       for (const b of lot.buildings) {
@@ -469,6 +473,7 @@
         c.fillRect(b.x0 * s, b.y0 * s, (b.x1 - b.x0) * s, (b.y1 - b.y0) * s);
       }
     }
+    for (const fn of W.mapDrawers) fn(c, s);
     return cv;
   };
 })();

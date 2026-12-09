@@ -152,3 +152,5 @@ body.driving #joyzone, body.driving #joy { display: none; }
 .npcchat .cm.me { align-self: flex-start; background: #2563eb; color: #fff; }
 .npcchat .cm.them { align-self: flex-end; background: #f1f5f9; color: #0f172a; }
 .npcchat .cm.sys { align-self: center; background: transparent; color: #94a3b8; font-size: 13px; }
+.rbtn.fire { background: rgba(185,28,28,0.85); border-color: #fca5a5; }
+.rbtn.fire:active, .rbtn.fire.on { background: rgba(250,204,21,0.8); }

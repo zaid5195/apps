@@ -35,6 +35,7 @@
     not_judge: 'هذا للقاضي بس ⚖️',
     not_chief: 'هذا لرئيس مركز الشرطة بس',
     not_jailed: 'هذا اللاعب مو في السجن',
+    commander_only: '⭐ قائد الجيش يعيّنه الأدمن بس',
     need_hire: '🎖️ لازم رئيس القسم يوظفك أول، كلّمه أو انتظر عرض توظيف',
   };
   LC.errorText = function (e) {
@@ -174,7 +175,8 @@
       rp_boss_staff(a) { if (db.seat !== db.me.id) fail('not_chief'); return prof(); },
       rp_claim_seat(a) { if (((db.me.xp || {})[db.me.job] || 0) < 60) fail('need_rank'); db.seat = db.me.id; db.seatName = a.p_seat; return prof(); },
       rp_leave_seat() { db.seat = null; return prof(); },
-      rp_admin_seat() { return []; },
+      rp_admin_seat(a) { if (a.p_to === db.me.id) { db.seat = db.me.id; db.seatName = a.p_seat; db.me.job = { police_chief: 'police', hospital_director: 'medic', army_commander: 'army' }[a.p_seat]; } return []; },
+      rp_army_promote(a) { return { xp: 10, level: 1, me: prof() }; },
       rp_chief_order() { return prof(); },
       rp_request_trial() { db.me.trial_asked = true; return prof(); },
       rp_ai_trial() { const free = Math.random() < 0.35; if (free) db.me.jailed_until = now(); db.me.trial_asked = true; return { free, me: prof() }; },
@@ -184,7 +186,7 @@
         if (db.me.job === 'none') fail('no_job');
         if (now() - db.me.last_pay < 12) fail('too_fast');
         const d = Math.min(Math.max(a.p_dist || 0, 0), 4000);
-        const pay = Math.floor({ taxi: 60 + d * 0.12, delivery: 50 + d * 0.1, medic: 120 + d * 0.08, police: 90, fire: 130 + d * 0.08, garbage: 80 + d * 0.06, bus: 90 + d * 0.06, mechanic: 80 + d * 0.10, fisher: 60 + d * 0.05, lawyer: 80 + d * 0.10, judge: 120 + d * 0.08 }[db.me.job] || 0);
+        const pay = Math.floor({ taxi: 60 + d * 0.12, delivery: 50 + d * 0.1, medic: 120 + d * 0.08, police: 90, fire: 130 + d * 0.08, garbage: 80 + d * 0.06, bus: 90 + d * 0.06, mechanic: 80 + d * 0.10, fisher: 60 + d * 0.05, lawyer: 80 + d * 0.10, judge: 120 + d * 0.08, army: 110 + d * 0.08 }[db.me.job] || 0);
         const xp = (db.me.xp = db.me.xp || {})[db.me.job] || 0, lv = (x) => (x >= 100 ? 4 : x >= 60 ? 3 : x >= 30 ? 2 : x >= 10 ? 1 : 0);
         const pay2 = Math.round(pay * (1 + 0.1 * lv(xp)));
         db.me.xp[db.me.job] = xp + 1;
@@ -261,7 +263,7 @@
         if (/key|مفتاح/.test(message)) return { reply: null, reason: 'no_key' };
         return { reply: 'هلا ' + (db.me ? db.me.name : '') + '! أنا ' + npc.name + '، ' + npc.title + '. قلت: «' + message.slice(0, 30) + '»؟ والله سؤال حلو 😄' };
       },
-      async seats() { return [{ seat: 'police_chief', name: db.seat === (db.me && db.me.id) && db.seatName === 'police_chief' ? db.me.name : 'سلطان', away: false }, { seat: 'hospital_director', name: db.seat === (db.me && db.me.id) && db.seatName === 'hospital_director' ? db.me.name : null }]; },
+      async seats() { return [{ seat: 'police_chief', name: db.seat === (db.me && db.me.id) && db.seatName === 'police_chief' ? db.me.name : 'سلطان', away: false }, { seat: 'hospital_director', name: db.seat === (db.me && db.me.id) && db.seatName === 'hospital_director' ? db.me.name : null }, { seat: 'army_commander', name: db.seat === (db.me && db.me.id) && db.seatName === 'army_commander' ? db.me.name : null }]; },
       async news() { return Object.assign({ txt: null, by: null, at: 0 }, db.news || {}, { double_for: Math.max(0, Math.round((db.double || 0) - now())) }); },
       async top() {
         return [{ name: 'سلطان', money: 48200, jobs_done: 210 }, { name: 'نورة', money: 31050, jobs_done: 160 }, { name: db.me ? db.me.name : 'أنت', money: db.me ? db.me.money : 0, jobs_done: db.me ? db.me.jobs_done : 0 }];

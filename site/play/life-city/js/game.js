@@ -90,6 +90,9 @@
     return JOBS[p.job].name === t ? t : JOBS[p.job].name + ' · ' + t;
   }
   JOBS.police.gov = true;
+  JOBS.army = { name: 'جندي', emoji: '🪖', desc: 'احمِ المدينة: تدريب ودوريات وقوافل، ودبابات وهليكوبترات وطيارات حسب رتبتك. راتب 280$.', place: 'army', gov: true };
+  RANKS.army = ['جندي', 'عريف', 'رقيب', 'ملازم', 'نقيب'];
+  SEATS.army_commander = { title: 'قائد الجيش', job: 'army', em: '⭐' };
 
   // ---------------- sound (generated, no files) ----------------
   let audio = null, sirenOsc = null;
@@ -114,7 +117,17 @@
     horn(vol) { beep(370, 0.35, 'square', vol || 0.1); beep(466, 0.35, 'square', (vol || 0.1) * 0.7); },
     chat() { beep(880, 0.08, 'sine', 0.06); },
     hit() { beep(90, 0.2, 'sawtooth', 0.12); },
+    shoot() { beep(150, 0.14, 'sawtooth', 0.1); beep(80, 0.2, 'square', 0.06, 0.03); },
+    boom(vol) {
+      const a = au(); if (!a || vol < 0.01) return;
+      const len = 0.7, buf = a.createBuffer(1, (a.sampleRate * len) | 0, a.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 2.5);
+      const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+      src.buffer = buf; f.type = 'lowpass'; f.frequency.value = 420; g.gain.value = Math.min(0.5, vol);
+      src.connect(f).connect(g).connect(a.destination); src.start();
+    },
   };
+  LC.sfx = sfx;
   function setSiren(on) {
     const a = au();
     if (on && a && !sirenOsc) {
@@ -204,6 +217,7 @@
     if (k === 'h') $('btn-horn').click();
     if (k === 't') { e.preventDefault(); openChat(); }
     if (k === 'p') $('btn-phone').click();
+    if (k === 'g' || k === ' ') { e.preventDefault(); fireWeapon(); }
   });
   window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
   window.addEventListener('blur', () => keys.clear());
@@ -376,10 +390,10 @@
     return { type, x, y, a: lane.a, v: 0, dmg: myCar && myCar.type === type ? myCar.dmg : 0, brake: false };
   }
   function spawnCar(type) {
-    if (inCar) exitCar();
+    if (inCar) exitCar(true);
     const inRm = LC.roomAt(player.x, player.y);
     if (inRm) exitRoom(inRm, true);
-    myCar = placeCarNear(type);
+    myCar = LC.VEH[type].mil ? Object.assign({ type, v: 0, dmg: 0, alt: 0, brake: false }, LC.spawnMil(type)) : placeCarNear(type);
     if (!jailed()) { inCar = true; player.moving = false; }
     toast(LC.VEH[type].emoji + ' ' + LC.VEH[type].name + ' — أنت داخلها، يلا!', 'good');
   }
@@ -388,8 +402,14 @@
     inCar = true; player.moving = false;
     sfx.click();
   }
-  function exitCar() {
+  function exitCar(force) {
     if (!inCar) return;
+    const av = myCar && LC.VEH[myCar.type].air;
+    if (av && !force && myCar.alt > 0.02) {
+      if (av === 'jet' && !LC.onRunway(myCar.x, myCar.y)) return toast('✈️ عشان تنزل، روح لمدرج القاعدة العسكرية واضغط 🚶 فوقه', 'bad', 3500);
+      myCar.land = true; toast('🛬 جاري الهبوط…'); return;
+    }
+    if (myCar) { myCar.alt = 0; myCar.land = false; }
     inCar = false; myCar.v = 0;
     if (siren) toggleSiren();
     const d = LC.VEH[myCar.type];
@@ -414,7 +434,12 @@
 
   function updateCar(c, dt, iv) {
     const d = LC.VEH[c.type];
+    if (d.air) return updateAir(c, dt, iv);
     const maxV = d.max * (c.dmg > 0.75 ? 0.6 : 1) * (needsLow() ? 0.8 : 1);
+    const { throttle, steer } = driveInput(c, iv);
+    applyDrive(c, d, dt, throttle, steer, maxV);
+  }
+  function driveInput(c, iv) {
     let throttle = 0, steer = 0;
     if (pedal.gas || pedal.brake || pedal.left || pedal.right) {
       steer = (pedal.right ? 1 : 0) - (pedal.left ? 1 : 0);
@@ -434,6 +459,32 @@
         steer = clamp(diff * 2.4, -1, 1);
       }
     }
+    return { throttle, steer };
+  }
+  function updateAir(c, dt, iv) {
+    const d = LC.VEH[c.type], jet = d.air === 'jet';
+    let { throttle, steer } = driveInput(c, iv);
+    if (c.land) throttle = Math.min(throttle, 0);
+    if (throttle > 0) c.v += d.acc * throttle * dt;
+    else if (throttle < 0) c.v -= (jet ? 170 : 320) * dt;
+    else c.v -= Math.sign(c.v) * Math.min(Math.abs(c.v), (jet ? 30 : 140) * dt);
+    const airborne = c.alt > 0.5;
+    c.v = clamp(c.v, jet ? 0 : -90, d.max * (c.dmg > 0.75 ? 0.7 : 1));
+    if (jet && airborne && !c.land) c.v = Math.max(c.v, 200);
+    // climb and descend
+    let want = c.land ? 0 : jet ? (c.v > 230 || airborne ? 1 : 0) : 1;
+    if (!jet && c.land && c.alt < 0.35 && carHits(c, c.x, c.y, c.a)) { c.land = false; want = 1; toast('🚁 ما تقدر تنزل هنا، دوّر مكان فاضي', 'bad'); }
+    c.alt = clamp(c.alt + clamp(want - c.alt, -dt * 0.55, dt * 0.5), 0, 1);
+    if (jet && c.land && c.alt < 0.5) c.v = Math.max(0, c.v - 220 * dt);
+    c.a += steer * d.turn * dt * (jet ? (c.alt > 0.3 ? 1 : clamp(c.v / 110, -1, 1)) : 1);
+    const nx = c.x + Math.cos(c.a) * c.v * dt, ny = c.y + Math.sin(c.a) * c.v * dt;
+    if (c.alt > 0.25) { c.x = clamp(nx, -1400, MW + 1400); c.y = clamp(ny, -1400, LC.WORLD + 300); }
+    else if (!carHits(c, nx, ny, c.a)) { c.x = nx; c.y = ny; }
+    else c.v *= 0.3;
+    c.brake = throttle < 0;
+    if (c.land && c.alt <= 0.001 && (!jet || c.v < 25)) { c.v = 0; exitCar(true); toast('🛬 هبطت بسلام', 'good'); }
+  }
+  function applyDrive(c, d, dt, throttle, steer, maxV) {
     c.brake = false;
     if (throttle > 0) { c.v += (c.v < 0 ? 600 : d.acc) * throttle * dt; }
     else if (throttle < 0) {
@@ -463,13 +514,72 @@
     c.v = -c.v * 0.25;
   }
 
+  let fireCd = 0, firing = false, warKills = 0;
+  function fireWeapon() {
+    if (!inCar || !myCar || fireCd > 0) return;
+    const d = LC.VEH[myCar.type];
+    if (!d.weapon) return;
+    const f = myCar;
+    if (!LC.Army.canFire(f.x, f.y)) { fireCd = 1.5; return toast('🚫 السلاح يشتغل بس داخل القاعدة العسكرية أو وقت الحرب', 'bad'); }
+    const W = LC.WEAPONS[d.weapon];
+    fireCd = W.cd;
+    const tg = LC.Army.aim(f.x, f.y, f.a, d.weapon);
+    const sx = f.x + Math.cos(f.a) * d.L / 2, sy = f.y + Math.sin(f.a) * d.L / 2;
+    if (d.mil === 'tank') myCar.turret = Math.atan2(tg.y - f.y, tg.x - f.x);
+    LC.Army.fire(sx, sy, tg.x, tg.y, d.weapon, true, tg.obj);
+    net.send('e', { k: 'fx', x: Math.round(sx), y: Math.round(sy), tx: Math.round(tg.x), ty: Math.round(tg.y), w: d.weapon });
+    sfx.shoot();
+    if (d.weapon === 'shell') cam.shake = Math.max(cam.shake, 0.15);
+  }
+  {
+    const b = $('btn-fire');
+    const on = (e) => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (_) {} firing = true; b.classList.add('on'); fireWeapon(); };
+    const off = () => { firing = false; b.classList.remove('on'); };
+    b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off); b.addEventListener('lostpointercapture', off);
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+  LC.Army.onBoom = function (x, y, size) {
+    const f = focus(), d = Math.hypot(x - f.x, y - f.y);
+    if (d < 1000) sfx.boom(0.3 * (1 - d / 1000));
+    if (d < 320) cam.shake = Math.max(cam.shake, 0.25);
+  };
+  LC.Army.onEnemyHit = function (x, y, r) {
+    const f = focus();
+    if (Math.hypot(x - f.x, y - f.y) > r + 30) return;
+    if (inCar && myCar) { myCar.dmg = Math.min(1, myCar.dmg + 0.12); toast('💥 انصبت مركبتك! ' + Math.round((1 - myCar.dmg) * 100) + '%', 'bad'); }
+    else toast('💥 الانفجار قريب منك! احتمِ', 'bad');
+  };
+  LC.Army.onKill = function (k) {
+    if (k.kind === 'enemy') {
+      net.send('e', { k: 'kill', i: k.i });
+      warKills++;
+      toast('💥 دمّرت ' + (k.type === 'heli' ? 'هليكوبتر' : k.type === 'tank' ? 'دبابة' : 'زورق') + ' للعدو!', 'good');
+      addChat(null, '💥 ' + me.name + ' دمّر وحدة للعدو', true);
+    } else if (mission && mission.stage === 'range') {
+      mission.kills++; toast('🎯 إصابة! ' + mission.kills + '/5', 'good'); renderMission();
+      if (mission.kills >= 5) { toast('🏅 خلصت تدريب الرماية!', 'good'); finishTrip(1500); }
+    } else toast('🎯 إصابة!', 'good');
+  };
+  LC.Army.onWarWon = function () {
+    toast('🎉 انتصر الجيش! العدو انهزم والمدينة آمنة', 'good', 7000); sfx.cash();
+    addChat(null, '🎉 الجيش صدّ الهجوم وحمى المدينة!', true);
+    setTimeout(() => LC.Army.endWar(), 3000);
+  };
+  LC.Army.onWarOver = function () { toast('🏳️ انسحب العدو… انتهت الحرب', 'good', 5000); };
+  async function payWar() {
+    payBusy = true;
+    const n = warKills; warKills = 0;
+    try { const r = await net.rpc('rp_job_pay', { p_dist: Math.min(4000, n * 900) }); lastPay = Date.now(); setMe(r.me); toast('+' + money(r.pay) + '  🪖 مكافأة القتال', 'money'); sfx.cash(); } catch (e) { lastPay = Date.now(); }
+    payBusy = false;
+  }
+
   function needsLow() { return needs.hunger < 12 || needs.thirst < 12; }
   function jailed() { return Date.now() < jailUntil; }
 
   function updatePlayer(dt) {
     const iv = inputVec();
     if (jailed()) {
-      if (inCar) exitCar();
+      if (inCar) exitCar(true);
       const j = LC.jail;
       player.x = clamp(player.x, j.x0 + 12, j.x1 - 12); player.y = clamp(player.y, j.y0 + 12, j.y1 - 12);
     }
@@ -589,6 +699,7 @@
       const mine = me.seat === seat;
       box.append(el('div', { class: 'note', style: 'font-weight:700' }, SEATS[seat].em + ' ' + SEATS[seat].title + ': ' + (row.name ? row.name + (row.away ? ' (غايب)' : '') : 'المنصب فاضي!')));
       if (mine) box.append(el('button', { class: 'btn red', onclick: async () => { try { setMe(await net.rpc('rp_leave_seat')); toast('استقلت من المنصب'); closePhone(); } catch (e) { fail(e); } } }, 'استقالة من المنصب'));
+      else if (seat === 'army_commander') box.append(el('div', { class: 'note' }, '⭐ قائد الجيش يعيّنه الأدمن.'));
       else if (rankOf(job).l >= 3) box.append(el('button', { class: 'btn big green', onclick: async () => {
         try { setMe(await net.rpc('rp_claim_seat', { p_seat: seat })); toast('🎖️ مبروك! صرت ' + SEATS[seat].title, 'good', 5000); sfx.cash(); addChat(null, '🎖️ ' + me.name + ' صار ' + SEATS[seat].title, true); net.send('e', { k: 'dept', job: 'all', by: 'المدينة', msg: me.name + ' صار ' + SEATS[seat].title + ' 🎖️' }); closePhone(); } catch (e) { fail(e); }
       } }, '🎖️ ترشّح للمنصب'));
@@ -691,9 +802,11 @@
     }
     else if (me.job === 'mechanic') setMission({ job: 'mechanic', stage: 'broken', target: LC.randomSidewalk(rand, f.x, f.y, 600), hold: 0, from: { x: f.x, y: f.y }, color: ['#ef4444', '#3b82f6', '#eab308', '#a855f7', '#10b981'][(rand() * 5) | 0] });
     else if (me.job === 'judge' || me.job === 'lawyer') setMission({ job: me.job, stage: 'go', target: LC.placeById.court, cs: LC.makeCase(rand) });
+    else if (me.job === 'army') startArmyMission();
     else if (me.job === 'fisher') { const pr = LC.piers[(rand() * LC.piers.length) | 0]; setMission({ job: 'fisher', stage: 'pier', target: { x: pr.x, y: pr.y, a: pr.a }, hold: 0, fish: 0 }); }
   }
   function needVehicle() {
+    if (mission && mission.veh) return !(inCar && myCar && mission.veh.indexOf(myCar.type) >= 0);
     const want = me && LC.JOB_VEH[me.job];
     if (!want) return false;
     return !(inCar && myCar && myCar.type === want);
@@ -704,7 +817,12 @@
     if (!m) { box.classList.add('hidden'); return; }
     let t = '';
     const vt = LC.VEH[LC.JOB_VEH[m.job]];
-    if (vt && needVehicle()) t = 'اركب ' + vt.emoji + ' ' + vt.name + ' عشان تشتغل';
+    if (m.veh && needVehicle()) t = 'اركب ' + m.veh.map((v) => LC.VEH[v].emoji + ' ' + LC.VEH[v].name).join(' أو ') + ' (من القاعدة العسكرية)';
+    else if (m.stage === 'drill') t = m.hold > 0 ? '🫡 تمام… ' + Math.ceil(3 - m.hold) + ' ث' : '🎖️ روح ساحة العرض في القاعدة للتمام';
+    else if (m.stage === 'range') t = '🎯 دمّر الأهداف في ميدان الرماية: ' + m.kills + '/5 (اضغط 🔥)';
+    else if (m.stage === 'apatrol') t = '🪖 دورية عسكرية: نقطة ' + (m.i + 1) + ' من ' + m.pts.length;
+    else if (m.stage === 'convoy') t = '🚛 وصّل الإمدادات العسكرية إلى ' + m.dest;
+    else if (vt && needVehicle()) t = 'اركب ' + vt.emoji + ' ' + vt.name + ' عشان تشتغل';
     else if (m.stage === 'pick') t = '🙋 روح للزبون اللي ينتظرك';
     else if (m.stage === 'drop') t = '🚕 وصّل الزبون لوجهته';
     else if (m.stage === 'load') t = '📦 استلم الطلب من شركة التوصيل';
@@ -770,11 +888,36 @@
       if (!inCar && dist(player, m.target) < 40) { m.hold += dt; if (m.hold >= 6) { m.fish = 2 + ((rand() * 4) | 0); m.stage = 'sell'; m.hold = 0; m.from = { x: m.target.x, y: m.target.y }; m.target = LC.placeById.fishmarket; toast('🐟 صدت ' + m.fish + ' سمكات!', 'good'); } }
       else m.hold = 0;
     }
+    else if (m.stage === 'drill') {
+      if (dist(focus(), m.target) < 120) { m.hold += dt; if (m.hold >= 3) { toast('🫡 تمام يا قائد!', 'good'); finishTrip(400); } }
+      else m.hold = 0;
+    }
+    else if (m.stage === 'apatrol' && arrived(90)) {
+      m.route += dist(m.last, m.target); m.last = { x: m.target.x, y: m.target.y }; m.i++;
+      if (m.i < m.pts.length) { m.target = m.pts[m.i]; toast('✅ النقطة آمنة', 'good'); } else finishTrip(m.route);
+    }
+    else if (m.stage === 'convoy' && arrived(100)) { toast('📦 وصلت الإمدادات', 'good'); finishTrip(dist(m.from, m.target)); }
     else if (m.stage === 'sell' && dist(focus(), m.target) < 100) finishTrip(dist(m.from, m.target) + m.fish * 300);
     else if (m.stage === 'go' && dist(focus(), m.target) < 90 && (!inCar || Math.abs(myCar.v) < 40)) { m.stage = 'case'; openCase(); }
     else if (m.stage === 'plead') {
       if (dist(focus(), m.target) < 120) { m.hold += dt; if (m.hold >= 4) { m.stage = 'wait'; const win = m.pick === m.cs.kind; toast(win ? '🏆 كسبت القضية! ' + m.cs.name + ' يشكرك' : '😞 خسرت القضية… ' + explainCase(m.cs), win ? 'good' : 'bad', 5000); finishTrip(win ? 2000 : 300); } }
       else m.hold = 0;
+    }
+  }
+  function startArmyMission() {
+    const lvl = rankOf('army').l, f = focus();
+    const opts = ['drill', 'patrol', 'patrol', 'convoy'];
+    if (lvl >= 1 || me.is_admin) opts.push('range', 'range');
+    const k = opts[(rand() * opts.length) | 0];
+    if (k === 'drill') setMission({ job: 'army', stage: 'drill', target: LC.PARADE_C, hold: 0 });
+    else if (k === 'range') setMission({ job: 'army', stage: 'range', target: LC.placeById.range, kills: 0, veh: ['tank', 'heli', 'jet'] });
+    else if (k === 'patrol') {
+      const pts = []; let px = MW / 2, py = MW / 2;
+      for (let i = 0; i < 3; i++) { const t = LC.randomSidewalk(rand, px, py, 700); pts.push(t); px = t.x; py = t.y; }
+      setMission({ job: 'army', stage: 'apatrol', pts, i: 0, target: pts[0], veh: ['army_jeep', 'tank'], route: 0, last: { x: f.x, y: f.y } });
+    } else {
+      const ids = ['police', 'hospital', 'firestation', 'hall'], id = ids[(rand() * ids.length) | 0];
+      setMission({ job: 'army', stage: 'convoy', target: LC.placeById[id], dest: LC.placeById[id].name, from: LC.placeById.armory, veh: ['army_truck'] });
     }
   }
   async function finishTrip(d) {
@@ -861,6 +1004,8 @@
       v: inCar ? myCar.type : '', sp: inCar ? Math.round(myCar.v) : 0, s: siren ? 1 : 0, w: player.moving ? 1 : 0,
       c: myCar && !inCar ? [myCar.type, Math.round(myCar.x), Math.round(myCar.y), +myCar.a.toFixed(2)] : 0,
       j: jailed() ? 1 : 0,
+      h: inCar && myCar.alt ? +myCar.alt.toFixed(2) : 0,
+      tu: inCar && myCar.turret != null ? +myCar.turret.toFixed(2) : undefined,
       cp: cops.length ? cops.map((c) => [Math.round(c.x), Math.round(c.y), +c.a.toFixed(1)]) : 0,
     };
     const key = JSON.stringify(st);
@@ -888,7 +1033,7 @@
     let r = remotes.get(s.i);
     if (!r) { r = { id: s.i, name: '…', skin: 0, job: 'none', x: s.x, y: s.y, tx: s.x, ty: s.y, a: s.a, ta: s.a, walk: 0 }; remotes.set(s.i, r); }
     if (r.x < -900 || Math.hypot(s.x - r.x, s.y - r.y) > 400) { r.x = s.x; r.y = s.y; r.a = s.a; }
-    r.tx = s.x; r.ty = s.y; r.ta = s.a; r.v = s.v || ''; r.sp = s.sp; r.s = s.s; r.w = s.w; r.car = s.c || 0; r.jail = s.j; r.cops = s.cp || 0; r.seen = performance.now();
+    r.tx = s.x; r.ty = s.y; r.ta = s.a; r.v = s.v || ''; r.sp = s.sp; r.s = s.s; r.w = s.w; r.car = s.c || 0; r.jail = s.j; r.cops = s.cp || 0; r.h = s.h || 0; r.tu = s.tu; r.seen = performance.now();
   };
   net.onChat = function (m) {
     if (!m || !m.m) return;
@@ -908,9 +1053,22 @@
       return;
     }
     if (e.k === 'news') { checkNews(true); return; }
+    if (e.k === 'fx') { LC.Army.remoteShot(e); return; }
+    if (e.k === 'kill') { LC.Army.killUnit(e.i); return; }
+    if (e.k === 'war') {
+      LC.Army.startWar(e.seed, e.t0, e.until);
+      toast(me.job === 'army' ? '🚨 هجوم على المدينة! يا جندي، روح القاعدة وخذ دبابة أو طيارة ودافع!' : '🚨 هجوم على المدينة! ابعد عن الشوارع، الجيش يتصدى', 'bad', 8000);
+      addChat(null, '🚨 ' + (e.by || 'القائد') + ': هجوم على المدينة!', true); sfx.bad(); setTimeout(() => sfx.bad(), 400);
+      if (me.job === 'army') waypoint = { x: LC.placeById.armory.x, y: LC.placeById.armory.y, label: 'مستودع الأسلحة' };
+      return;
+    }
+    if (e.k === 'war_end') { LC.Army.endWar(); toast('🏳️ القائد أوقف الحرب', 'good'); return; }
+    if (e.k === 'airshow') { LC.Army.startAirshow(e.t0); toast('✈️ عرض جوي فوق المدينة! طالع السما 👀', 'good', 6000); return; }
+    if (e.k === 'rally') { if (me.job === 'army') { waypoint = { x: e.x, y: e.y, label: '⭐ القائد' }; toast('⭐ القائد ' + e.by + ' يستدعيك! اتبع السهم', 'good', 5000); sfx.chat(); } return; }
     if (e.k === 'trial') { if (me.job === 'judge') { toast('⚖️ ' + e.by + ' طلب محاكمة! افتح الجوال ← المحكمة', 'good', 5000); sfx.chat(); } return; }
     if (e.k === 'dept') { if (e.job === 'all' || me.job === e.job) { toast('📢 ' + e.by + ': ' + String(e.msg).slice(0, 100), 'good', 6000); sfx.chat(); } return; }
     if (e.to !== me.id) return;
+    if (e.k === 'promo') { toast((e.up ? '🎖️ مبروك! القائد رقّاك إلى «' : '⬇️ القائد نزّل رتبتك إلى «') + e.title + '»', e.up ? 'good' : 'bad', 5000); if (e.up) sfx.cash(); setTimeout(refreshMe, 400); return; }
     if (e.k === 'hire') {
       sfx.chat();
       openSheet('📨 عرض توظيف', [
@@ -983,6 +1141,7 @@
       const h = myHouse();
       if (!action && me && me.house && h && dist(f, h) < 40) action = { label: '🏠 بيتي', fn: openHouse };
       if (!action && !inCar) for (const n of npcs) if (dist(f, n) < 46) { action = { label: '💬 ' + n.name, fn: () => talkTo(n) }; break; }
+      if (!action && !inCar) { const so = LC.Army.nearSoldier(f.x, f.y, 40); if (so) action = { label: '💬 ' + so.name.split(' ')[0], fn: () => talkSoldier(so) }; }
       if (!action && !inCar) for (const n of LC.Life.people) if (n.st && (n.st.mode === 'stand' || n.st.mode === 'walk') && dist(f, n) < 40) { action = { label: '💬 ' + n.name.split(' ')[0], fn: () => talkLife(n) }; break; }
       if (!action && !inCar) {
         for (const r of remotes.values()) if (Math.hypot(r.x - player.x, r.y - player.y) < 46) { action = { label: '👤 ' + r.name, fn: () => playerCard(r) }; break; }
@@ -1000,6 +1159,8 @@
     $('pedals').classList.toggle('hidden', !inCar);
     if (!inCar) for (const k in pedal) pedal[k] = false; else { joy.x = joy.y = 0; joy.id = null; }
     $('btn-siren').classList.toggle('hidden', !(inCar && LC.VEH[myCar.type].lights));
+    $('btn-fire').classList.toggle('hidden', !(inCar && LC.VEH[myCar.type].weapon));
+    if (inCar && LC.VEH[myCar.type].air) $('btn-car').textContent = myCar.alt > 0.02 ? '🛬' : '🚶';
   }
 
   // ---------------- places ----------------
@@ -1019,6 +1180,10 @@
     if (pl.id === 'cleaning') return workHere('garbage');
     if (pl.id === 'fishmarket') return workHere('fisher');
     if (pl.id === 'court') return courtMenu();
+    if (pl.id === 'army') return openSheet('⭐ قيادة الجيش', armyNodes(true));
+    if (pl.id === 'armory') return armoryMenu('ground');
+    if (pl.id === 'airbase') return armoryMenu('air');
+    if (pl.id === 'range') return rangeMenu();
   }
   function jobMenu() {
     const nodes = [el('div', { class: 'note' }, 'اختر وظيفتك. بعد ما تختار تطلع لك مركبة العمل جنبك وتبدأ المهمات. الراتب يوصل كل 10 دقايق.')];
@@ -1121,6 +1286,114 @@
     if (me.job !== 'medic') nodes.push(el('button', { class: 'btn big green', onclick: () => chooseJob('medic') }, '🚑 اشتغل مسعف'));
     else nodes.push(el('button', { class: 'btn big blue', onclick: () => { closeSheet(); spawnCar('ambulance'); } }, '🚑 طلّع الإسعاف'));
     openSheet('🏥 المستشفى', nodes);
+  }
+
+  // ---------------- the army ----------------
+  const isCommander = () => me.seat === 'army_commander';
+  function armyAllowed(type) {
+    if (me.is_admin || isCommander()) return true;
+    return me.job === 'army' && rankOf('army').l >= LC.VEH[type].rank;
+  }
+  function armoryMenu(kind) {
+    const title = kind === 'air' ? '✈️ القاعدة الجوية' : '🔫 مستودع الأسلحة';
+    if (me.job !== 'army' && !me.is_admin) return openSheet(title, [el('div', { class: 'note' }, '⛔ هذا للعسكريين بس. انضم للجيش من مبنى قيادة الجيش ⭐')]);
+    const list = el('div', { class: 'list' });
+    for (const t of kind === 'air' ? ['heli', 'jet'] : ['army_jeep', 'army_truck', 'tank']) {
+      const v = LC.VEH[t], ok = armyAllowed(t);
+      list.append(item({ em: v.emoji, title: v.name + (v.weapon ? ' · ' + LC.WEAPONS[v.weapon].name : ''),
+        sub: ok ? 'السرعة ' + Math.round(v.max / 2) + ' كم/س' + (v.air ? ' · تطير' : '') : '🔒 تحتاج رتبة «' + RANKS.army[v.rank] + '»', cls: ok ? '' : 'dim', price: ok ? 'طلّعها' : '🔒',
+        onClick: () => {
+          if (!ok) return toast('🔒 لازم توصل رتبة «' + RANKS.army[v.rank] + '» أو القائد يرقّيك', 'bad');
+          closeSheet(); spawnCar(t);
+          if (v.air === 'jet') toast('✈️ اضغط بنزين على المدرج لين تطير. 🔥 للصواريخ، 🚶 للهبوط على المدرج', 'good', 6000);
+          else if (v.air) toast('🚁 أنت طاير! 🔥 للصواريخ، 🚶 للهبوط', 'good', 5000);
+          else if (v.weapon) toast('🪖 اضغط 🔥 للإطلاق — التصويب تلقائي على أقرب هدف قدامك', 'good', 5000);
+        } }));
+    }
+    openSheet(title, [el('div', { class: 'note' }, kind === 'air' ? 'الهليكوبتر تطير من المهبط، والطيارة تقلع من المدرج. السلاح يشتغل داخل القاعدة أو وقت الحرب.' : 'المركبات العسكرية. كل ما ارتفعت رتبتك فتحت مركبات أقوى.'), list]);
+  }
+  function rangeMenu() {
+    const nodes = [el('div', { class: 'note' }, '🎯 ادخل الميدان بدبابة أو هليكوبتر أو طيارة واضغط 🔥. التصويب تلقائي على أقرب هدف قدامك. الأهداف ترجع بعد شوي.')];
+    if (me.job === 'army') nodes.push(el('button', { class: 'btn big green', onclick: () => {
+      if (rankOf('army').l < 1 && !me.is_admin) return toast('🔒 تدريب الرماية من رتبة «عريف»', 'bad');
+      closeSheet(); setMission({ job: 'army', stage: 'range', target: LC.placeById.range, kills: 0, veh: ['tank', 'heli', 'jet'] });
+    } }, '🎯 ابدأ تدريب الرماية'));
+    openSheet('🎯 ميدان الرماية', nodes);
+  }
+  async function takeCommand() {
+    try {
+      await net.rpc('rp_admin_seat', { p_seat: 'army_commander', p_to: me.id });
+      await refreshMe(); net.updatePresence(me);
+      toast('⭐ أنت الحين قائد الجيش!', 'good', 5000); sfx.cash();
+      net.send('e', { k: 'dept', job: 'all', by: 'المدينة', msg: me.name + ' صار قائد الجيش ⭐' });
+      closeSheet(); closePhone(); startMission();
+    } catch (e) { fail(e); }
+  }
+  function armyNodes(sheet) {
+    const close = () => { closeSheet(); closePhone(); };
+    const box = el('div', { class: 'note', style: 'font-weight:700' }, '⏳');
+    (net.seats ? net.seats() : Promise.resolve([])).then((rows) => { const r = rows.find((x) => x.seat === 'army_commander') || {}; box.textContent = '⭐ قائد الجيش: ' + (r.name || 'ما فيه قائد'); }).catch(() => box.remove());
+    const nodes = [el('div', { class: 'note' }, 'جيش مدينة الحياة يحمي المدينة من أي هجوم. عنده دبابات وهليكوبترات هجومية وطيارات مقاتلة، وميدان رماية ومدرج طائرات.'), box];
+    if (me.job !== 'army') {
+      nodes.push(el('div', { class: 'note' }, 'إذا فيه قائد، هو اللي يوظفك ويرقّيك.'), el('button', { class: 'btn big green', onclick: () => chooseJob('army') }, '🪖 انضم للجيش'));
+    } else {
+      const rk = rankOf('army');
+      nodes.push(el('div', { class: 'note' }, '🎖️ رتبتك: ' + (isCommander() ? 'قائد الجيش' : rk.title) + (rk.next ? ' · ' + rk.xp + '/' + rk.next + ' للترقية' : '')),
+        el('div', { class: 'note' }, '🔓 همر وشاحنة: جندي · 🪖 دبابة: عريف · 🚁 هليكوبتر: رقيب · ✈️ مقاتلة: ملازم'),
+        el('button', { class: 'btn big blue', onclick: () => { close(); startMission(); } }, '🎯 مهمة عسكرية جديدة'));
+    }
+    if (isCommander()) nodes.push(el('button', { class: 'btn big', style: 'background:#a16207', onclick: () => (sheet ? openSheet('⭐ مكتب القائد', commanderNodes()) : phoneShow('⭐ مكتب القائد', commanderNodes)) }, '⭐ مكتب القائد'));
+    else if (me.is_admin) nodes.push(el('button', { class: 'btn big', style: 'background:#a16207', onclick: takeCommand }, '⭐ استلم قيادة الجيش'));
+    if (!sheet) nodes.push(el('button', { class: 'btn', onclick: () => { waypoint = { x: LC.placeById.army.x, y: LC.placeById.army.y, label: 'قيادة الجيش' }; closePhone(); toast('📍 الطريق للقاعدة العسكرية'); } }, '📍 دلّني على القاعدة'));
+    return nodes;
+  }
+  function commanderNodes() {
+    const close = () => { closeSheet(); closePhone(); };
+    const ord = el('input', { class: 'field', maxlength: '100', placeholder: 'أمر لكل الجنود…' });
+    const pub = el('input', { class: 'field', maxlength: '100', placeholder: 'بيان لكل المدينة…' });
+    const w = LC.Army.war();
+    const nodes = [
+      el('div', { class: 'note' }, 'أنت القائد ⭐: توظف وتطرد وترقّي الجنود، وتعلن الحرب والعروض الجوية.'),
+      ord, el('button', { class: 'btn blue', onclick: () => { const t = ord.value.trim(); if (!t) return; net.send('e', { k: 'dept', job: 'army', by: '⭐ القائد ' + me.name, msg: t }); ord.value = ''; toast('📢 وصل الأمر للجنود', 'good'); } }, '📢 أرسل أمر للجيش'),
+      pub, el('button', { class: 'btn blue', onclick: () => { const t = pub.value.trim(); if (!t) return; net.send('e', { k: 'dept', job: 'all', by: '⭐ قائد الجيش', msg: t }); addChat(null, '⭐ بيان الجيش: ' + t, true); pub.value = ''; toast('📢 انرسل البيان', 'good'); } }, '📢 بيان للمدينة'),
+      w ? el('button', { class: 'btn big', onclick: () => { LC.Army.endWar(); net.send('e', { k: 'war_end', by: me.name }); toast('🏳️ أوقفت الحرب'); close(); } }, '🏳️ أوقف الحرب')
+        : el('button', { class: 'btn big red', onclick: () => {
+          const t0 = Date.now(), seed = (t0 % 100000) | 0, until = t0 + 6 * 60000;
+          LC.Army.startWar(seed, t0, until); net.send('e', { k: 'war', seed, t0, until, by: me.name });
+          addChat(null, '🚨 هجوم على المدينة! الجيش يتصدى', true); toast('🚨 بدأ الهجوم! خذ دبابة أو طيارة ودافع', 'bad', 5000); sfx.bad(); close();
+        } }, '🚨 هجوم على المدينة (حرب 6 دقايق)'),
+      el('div', { class: 'row2' },
+        el('button', { class: 'btn', onclick: () => { const t0 = Date.now(); LC.Army.startAirshow(t0); net.send('e', { k: 'airshow', t0 }); toast('✈️ بدأ العرض الجوي', 'good'); close(); } }, '✈️ عرض جوي'),
+        el('button', { class: 'btn', onclick: () => { const f = focus(); net.send('e', { k: 'rally', x: Math.round(f.x), y: Math.round(f.y), by: me.name }); toast('📍 استدعيت الجنود لمكانك', 'good'); close(); } }, '📍 استدعِ الجنود')),
+    ];
+    const list = el('div', { class: 'list' });
+    const team = [...remotes.values()].filter((r) => r.name && r.name !== '…');
+    if (!team.length) list.append(el('div', { class: 'note' }, 'ما فيه لاعبين متصلين الحين.'));
+    for (const r of team) {
+      const soldier = r.job === 'army';
+      const promote = async (up) => {
+        try { const res = await net.rpc('rp_army_promote', { p_to: r.id, p_up: up }); setMe(res.me); const title = RANKS.army[res.level]; net.send('e', { k: 'promo', to: r.id, up, by: me.name, title }); toast((up ? '⬆️ رقّيت ' : '⬇️ نزّلت ') + r.name + ' إلى ' + title, 'good'); if (up) addChat(null, '🎖️ ' + r.name + ' ترقّى إلى ' + title, true); } catch (e) { fail(e); }
+      };
+      list.append(el('div', { class: 'item' }, el('b', null, (JOBS[r.job] || JOBS.none).emoji + ' ' + r.name + (r.rk ? ' · ' + r.rk : '')),
+        soldier
+          ? el('div', { class: 'row2' },
+            el('button', { class: 'btn green', onclick: () => promote(true) }, '⬆️ ترقية'),
+            el('button', { class: 'btn', onclick: () => promote(false) }, '⬇️ تنزيل'),
+            el('button', { class: 'btn red', onclick: async () => { try { setMe(await net.rpc('rp_boss_staff', { p_to: r.id, p_hire: false })); net.send('e', { k: 'fired', to: r.id, by: me.name, msg: '📄 ' + me.name + ' طردك من الجيش' }); addChat(null, '📄 ' + r.name + ' انطرد من الجيش', true); toast('📄 طردت ' + r.name, 'good'); close(); } catch (e) { fail(e); } } }, '📄 طرد'))
+          : el('button', { class: 'btn green', onclick: async () => { try { setMe(await net.rpc('rp_boss_staff', { p_to: r.id, p_hire: true })); net.send('e', { k: 'hire', to: r.id, job: 'army', by: me.name, dept: 'الجيش' }); toast('📨 أرسلت عرض تجنيد لـ' + r.name, 'good'); } catch (e) { fail(e); } } }, '🤝 جنّده')));
+    }
+    nodes.push(el('div', { class: 'note', style: 'font-weight:700;margin-top:8px' }, '👥 اللاعبين:'), list);
+    return nodes;
+  }
+  function talkSoldier(s) {
+    const act = s.role === 'march' ? 'يتدرب على المشي العسكري في ساحة العرض' : s.role === 'guard' ? 'يحرس بوابة القاعدة' : 'في مناوبته بالقاعدة';
+    openSheet('🪖 ' + s.name, [
+      el('div', { class: 'npcsay' }, '«' + (s.bubble && performance.now() - s.bubbleT < 8000 ? s.bubble : 'تحية عسكرية 🫡') + '»'),
+      el('div', { class: 'note' }, '👤 ' + s.title + ' · ' + s.age + ' سنة · ' + act),
+      el('div', { class: 'list' },
+        item({ em: '💬', title: 'دردش معه', sub: 'يرد عليك بشخصيته', onClick: () => chatWith({ id: 'S' + s.id, name: s.name, title: s.title + ' في الجيش', age: s.age, woman: false, persona: s.persona, activity: act }, s) }),
+        item({ em: '👋', title: 'مع السلامة', onClick: closeSheet })),
+    ]);
   }
 
   // ---------------- inside buildings ----------------
@@ -1376,7 +1649,8 @@
       app('💬', 'الدردشة', '#0e7490', () => { closePhone(); openChat(); }),
       app('🎁', 'اليومية', '#db2777', () => phoneShow('🎁 المكافأة اليومية', () => dailyNodes(true))),
       app('⚖️', 'المحكمة', '#78716c', () => phoneShow('⚖️ المحكمة', courtNodes)),
-      me.seat ? app(SEATS[me.seat].em, 'مكتبي', '#ca8a04', () => phoneShow(SEATS[me.seat].em + ' ' + SEATS[me.seat].title, chiefNodes)) : null,
+      me.seat ? app(SEATS[me.seat].em, 'مكتبي', '#ca8a04', () => phoneShow(SEATS[me.seat].em + ' ' + SEATS[me.seat].title, me.seat === 'army_commander' ? commanderNodes : chiefNodes)) : null,
+      me.job === 'army' || me.is_admin ? app('🪖', 'الجيش', '#4b5320', () => phoneShow('⭐ الجيش', () => armyNodes(false))) : null,
       me.job === 'police' ? app('🚨', 'المطلوبين', '#dc2626', () => phoneShow('🚨 المطلوبين', wantedNodes)) : null,
       me.is_admin ? app('🛡️', 'الأدمن', '#7c3aed', () => phoneShow('🛡️ لوحة الأدمن', adminHomeNodes)) : null,
       app('⚙️', 'الإعدادات', '#475569', phoneSettings),
@@ -1389,7 +1663,7 @@
     box.append(c);
     const g = c.getContext('2d');
     g.drawImage(mapImg, 0, 0, 360, 360);
-    const s = 360 / MW;
+    const s = 360 / LC.WORLD;
     g.font = '15px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     for (const pl of LC.places) if (pl.id !== 'shop') g.fillText(pl.emoji, pl.x * s, pl.y * s - 10);
     const f = focus();
@@ -1397,7 +1671,7 @@
     g.beginPath(); g.arc(f.x * s, f.y * s, 5, 0, 7); g.fill(); g.stroke();
     c.addEventListener('click', (e) => {
       const rc = c.getBoundingClientRect();
-      const x = ((e.clientX - rc.left) / rc.width) * MW, y = ((e.clientY - rc.top) / rc.height) * MW;
+      const x = ((e.clientX - rc.left) / rc.width) * LC.WORLD, y = ((e.clientY - rc.top) / rc.height) * LC.WORLD;
       waypoint = { x, y, label: 'وجهتي' }; toast('📍 حددت وجهة'); closePhone();
     });
     const list = el('div', { class: 'list' });
@@ -1596,6 +1870,7 @@
         }
       }
       drawCopsAt(cops, t);
+      LC.Army.draw(ctx, t, vis, label, bubble);
       for (const r of remotes.values()) if (r.cops) drawCopsAt(r.cops.map((q) => ({ x: q[0], y: q[1], a: q[2] })), t);
     }
 
@@ -1604,12 +1879,12 @@
       for (const r of remotes.values()) {
         if (r.car && !r.v && vis(r.car[1], r.car[2], 40)) LC.drawCar(ctx, r.car[1], r.car[2], r.car[3], r.car[0], {});
         if (!vis(r.x, r.y, 60)) continue;
-        if (r.v) LC.drawCar(ctx, r.x, r.y, r.a, r.v, { siren: r.s, t });
+        if (r.v) LC.drawCar(ctx, r.x, r.y, r.a, r.v, { siren: r.s, t, alt: r.h || 0, turret: r.tu });
         else LC.drawPerson(ctx, r.x, r.y, r.a, r.skin, r.walk, r.job);
       }
       // me
       if (myCar && !inCar) LC.drawCar(ctx, myCar.x, myCar.y, myCar.a, myCar.type, { dmg: myCar.dmg, t });
-      if (inCar) LC.drawCar(ctx, myCar.x, myCar.y, myCar.a, myCar.type, { brake: myCar.brake, siren, t, dmg: myCar.dmg });
+      if (inCar) LC.drawCar(ctx, myCar.x, myCar.y, myCar.a, myCar.type, { brake: myCar.brake, siren, t, dmg: myCar.dmg, alt: myCar.alt, turret: myCar.turret, boost: myCar.v > 300 });
       else LC.drawPerson(ctx, player.x, player.y, player.a, me.skin, player.walk, me.job);
     }
 
@@ -1644,6 +1919,9 @@
     }
 
     if (mode === 'play') {
+      // explosions, aircraft and smoke on top of the night
+      LC.Army.drawAir(ctx, t, vis, label);
+      LC.Army.warLabel(ctx, vis, label);
       // names and chat bubbles on top of the night
       const now = performance.now();
       for (const r of remotes.values()) {
@@ -1683,7 +1961,7 @@
     mctx.clearRect(0, 0, S, S);
     mctx.beginPath(); mctx.arc(S / 2, S / 2, S / 2, 0, 7); mctx.clip();
     mctx.fillStyle = '#1e6f8f'; mctx.fillRect(0, 0, S, S);
-    const k = 600 / MW;
+    const k = 600 / LC.WORLD;
     mctx.drawImage(mapImg, (f.x - view / 2) * k, (f.y - view / 2) * k, view * k, view * k, 0, 0, S, S);
     const pt = (x, y) => [S / 2 + (x - f.x) * s, S / 2 + (y - f.y) * s];
     mctx.font = '11px sans-serif'; mctx.textAlign = 'center'; mctx.textBaseline = 'middle';
@@ -1986,7 +2264,7 @@
     const t = now / 1000;
     if (cam.shake > 0) cam.shake -= dt;
     const f = mode === 'play' ? focus() : { x: cam.x, y: cam.y };
-    if (!LC.roomAt(f.x, f.y)) {
+    if (!LC.roomAt(f.x, f.y) && !LC.inBase(f.x, f.y)) {
       for (const c of ai) { updateAI(c, dt); if (Math.hypot(c.x - f.x, c.y - f.y) > 1500) spawnAI(c, f); }
       for (const pd of peds) { updatePed(pd, dt); if (Math.hypot(pd.x - f.x, pd.y - f.y) > 1300) spawnPed(pd, f); }
     }
@@ -2005,6 +2283,10 @@
       updateCops(dt);
       updateNpcs(dt);
       LC.Life.update(Date.now(), dt, focus().x, focus().y);
+      LC.Army.update(dt, Date.now(), focus().x, focus().y);
+      fireCd = Math.max(0, fireCd - dt);
+      if (firing) fireWeapon();
+      if (warKills > 0 && !payBusy && Date.now() - lastPay > 12600) payWar();
       updateButtons();
       sendState(now);
       needs.hunger = Math.max(0, needs.hunger - dt * 0.07);
@@ -2144,5 +2426,5 @@
   applyCfg();
   checkAccount();
   requestAnimationFrame(frame);
-  window.LCdebug = { player, get me() { return me; }, get myCar() { return myCar; }, remotes, spawnCar, enterCar, startMission, get mission() { return mission; }, cops, npcs };
+  window.LCdebug = { player, get me() { return me; }, get myCar() { return myCar; }, remotes, spawnCar, enterCar, exitCar, get inCar() { return inCar; }, startMission, get mission() { return mission; }, cops, npcs };
 })();

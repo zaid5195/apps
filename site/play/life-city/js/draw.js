@@ -18,7 +18,7 @@
     { shirt: '#65a30d', skin: '#ffdbac', head: 2, hair: '#b91c1c' },
     { shirt: '#be123c', skin: '#c68642', head: 4, hair: '#b91c1c' },
   ];
-  const UNIFORM = { police: '#1e3a8a', medic: '#f8fafc', taxi: null, delivery: '#c2410c', fire: '#7f1d1d', garbage: '#f97316', bus: '#1e40af', mechanic: '#475569', fisher: '#0e7490', judge: '#111827', lawyer: '#334155' };
+  const UNIFORM = { police: '#1e3a8a', medic: '#f8fafc', taxi: null, delivery: '#c2410c', fire: '#7f1d1d', garbage: '#f97316', bus: '#1e40af', mechanic: '#475569', fisher: '#0e7490', judge: '#111827', lawyer: '#334155', army: '#4b5320' };
 
   LC.drawPerson = function (c, x, y, a, skinIdx, walk, job) {
     const s = LC.SKINS[(skinIdx | 0) % LC.SKINS.length];
@@ -41,6 +41,7 @@
     c.strokeStyle = 'rgba(0,0,0,0.25)'; c.lineWidth = 1; c.stroke();
     if (job === 'police') { c.fillStyle = '#facc15'; c.beginPath(); c.arc(2, -5, 1.6, 0, 7); c.fill(); }
     if (job === 'medic') { c.fillStyle = '#ef4444'; c.fillRect(-1, -4, 2, 8); c.fillRect(-4, -1, 8, 2); }
+    if (job === 'army') { c.fillStyle = '#2f3a16'; c.beginPath(); c.arc(-2, -4, 2.2, 0, 7); c.arc(2, 5, 2.4, 0, 7); c.arc(-3, 4, 1.6, 0, 7); c.fill(); }
     if (job === 'fire' || job === 'garbage') { c.fillStyle = '#facc15'; c.fillRect(-6, -9, 2, 18); c.fillRect(3, -9, 2, 18); }
     // head
     c.fillStyle = s.skin;
@@ -54,6 +55,7 @@
       if (s.head === 4) { c.fillStyle = '#dc2626'; for (let i = -6; i <= 4; i += 3) for (let j = -6; j <= 6; j += 3) if ((i + j) % 2 === 0 && i * i + j * j < 50) c.fillRect(i, j, 1.6, 1.6); }
       c.fillStyle = '#111827'; c.beginPath(); c.arc(-1, 0, 4.2, 0, 7); c.lineWidth = 1.6; c.strokeStyle = '#111827'; c.stroke();
     } else if (s.head === 5) { c.fillStyle = s.hair; c.beginPath(); c.ellipse(0, 0, 7.6, 8, 0, Math.PI * 0.35, Math.PI * 1.65); c.fill(); c.beginPath(); c.ellipse(-4, 0, 5, 8.5, 0, 0, 7); c.fill(); }
+    if (job === 'army') { c.fillStyle = '#4b5320'; c.beginPath(); c.arc(0.5, 0, 7, 0, 7); c.fill(); c.strokeStyle = '#2f3a16'; c.lineWidth = 1.2; c.stroke(); c.fillStyle = '#2f3a16'; c.fillRect(-3, -1, 3, 2); }
     c.restore();
   };
 
@@ -81,6 +83,7 @@
   // o: {color, brake, t (time, for flashing lights), siren, dmg 0..1}
   LC.drawCar = function (c, x, y, a, type, o) {
     const d = LC.VEH[type] || LC.VEH.car_city;
+    if (d.mil) return LC.drawMil(c, x, y, a, type, o);
     const L = d.L, W = d.Wd, col = (o && o.color) || d.color;
     c.save();
     c.translate(x, y);
