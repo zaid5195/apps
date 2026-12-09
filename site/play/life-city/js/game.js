@@ -264,6 +264,18 @@
     return { x, y, m, kb };
   }
 
+  // camera behind the player (3D): where it looks, and dragging on the screen turns it
+  let camYaw = -Math.PI / 2, camDrag = null;
+  const behindView = () => LC.R3 && LC.R3.active && LC.R3.tp && settings.tp !== false;
+  cv.addEventListener('pointerdown', (e) => { if (behindView()) { camDrag = { id: e.pointerId, x: e.clientX, moved: 0 }; try { cv.setPointerCapture(e.pointerId); } catch (_) {} } });
+  cv.addEventListener('pointermove', (e) => {
+    if (!camDrag || camDrag.id !== e.pointerId) return;
+    const dx = e.clientX - camDrag.x; camDrag.x = e.clientX; camDrag.moved += Math.abs(dx);
+    camYaw += dx * 0.0075;
+  });
+  const dragEnd = (e) => { if (camDrag && camDrag.id === e.pointerId) camDrag = null; };
+  cv.addEventListener('pointerup', dragEnd); cv.addEventListener('pointercancel', dragEnd);
+
   // tap a player on the map to open their card
   cv.addEventListener('pointerdown', (e) => {
     if (mode !== 'play') return;
@@ -602,7 +614,11 @@
     }
     if (iv.m > 0.15) {
       const sp = 150 * (needsLow() ? 0.6 : 1) * Math.min(1, iv.m * 1.3);
-      const a = Math.atan2(iv.y, iv.x);
+      let a = Math.atan2(iv.y, iv.x);
+      if (behindView()) { // up on the stick = forward, where the camera looks
+        const fw = -iv.y, rt = iv.x, c = Math.cos(camYaw), s = Math.sin(camYaw);
+        a = Math.atan2(fw * s + rt * c, fw * c - rt * s);
+      }
       const nx = player.x + Math.cos(a) * sp * dt, ny = player.y + Math.sin(a) * sp * dt;
       const inJail = jailed(), j = LC.jail;
       const ok = (x, y) => !LC.hits(x, y, 9) && (!inJail || (x > j.x0 + 10 && x < j.x1 - 10 && y > j.y0 + 10 && y < j.y1 - 10));
@@ -2082,7 +2098,7 @@
       skins.append(c);
     });
     phoneShow('⚙️ الإعدادات', [
-      el('div', { class: 'list' }, tg('🔊 الأصوات', 'sound'), tg('🌙 الليل والنهار', 'night'), tg3('🧊 عرض ثلاثي الأبعاد 3D', 'd3'), tg('🌑 ظلال 3D (أبطأ)', 'shadows')),
+      el('div', { class: 'list' }, tg('🔊 الأصوات', 'sound'), tg('🌙 الليل والنهار', 'night'), tg3('🧊 عرض ثلاثي الأبعاد 3D', 'd3'), tg3('🎥 الكاميرا ورا ظهرك (3D)', 'tp'), tg('🌑 ظلال 3D (أبطأ)', 'shadows')),
       el('div', { class: 'label' }, '👕 غيّر شكلك'), skins,
       el('div', { class: 'label' }, '🔑 رمز حسابك (احفظه عشان ترجّع حسابك لو حذفت اللعبة — لا تعطيه أحد)'),
       el('div', { class: 'code' }, LC.token()),
@@ -2113,7 +2129,7 @@
   }
   // in 3D, names and bubbles go on the screen above the 3D point
   function onHud(x, y, fn) {
-    const p = LC.R3.project(x, y, 24); if (!p) return;
+    const p = LC.R3.anchor(x, y); if (!p) return;
     const o = ctx; ctx = hud; R3ON = false;
     const k = clamp(cam.z, 1, 1.6);
     hud.save(); hud.setTransform(DPR * k, 0, 0, DPR * k, 0, 0);
@@ -2200,7 +2216,20 @@
     if (use3d) {
       hud.setTransform(1, 0, 0, 1, 0, 0); hud.clearRect(0, 0, cv.width, cv.height);
       const flying = inCar && myCar && (myCar.alt || 0) > 0.1;
-      ctx = LC.R3.begin(cam.x + sx, cam.y + sy, cam.z / base, darkness(), flying);
+      let view = null, px = cam.x, py = cam.y;
+      if (settings.tp !== false && f) {
+        const d = inCar && myCar ? LC.VEH[myCar.type] || {} : {};
+        const kind = inCar && myCar ? (d.air || (myCar.alt || 0) > 0.05 ? 'air' : 'car') : 'walk';
+        const moving = inCar ? Math.abs(myCar.v) > 25 : player.moving;
+        if (!camDrag && moving) {
+          const head = inCar ? myCar.a + (myCar.v < 0 ? 0 : 0) : player.a;
+          const fw = inCar ? 1 : Math.max(0, Math.cos(angDiff(head, camYaw)));
+          camYaw += angDiff(head, camYaw) * (inCar ? 0.07 : 0.03 * (0.3 + fw));
+        }
+        view = { tp: true, yaw: camYaw, kind, alt: inCar && myCar ? myCar.alt || 0 : 0, speed: inCar && myCar ? Math.abs(myCar.v) : 0 };
+        px = f.x + sx * 0.3; py = f.y + sy * 0.3;
+      }
+      ctx = LC.R3.begin(px + (view ? 0 : sx), py + (view ? 0 : sy), cam.z / base, darkness(), flying, view);
       R3ON = true;
       vis = LC.R3.vis;
     } else {

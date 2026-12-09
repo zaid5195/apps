@@ -14,7 +14,7 @@
   const OV = 1024, OVW = 2048;           // floor layer: pixels, world units
   let ox = 0, oy = 0;                    // world corner of the floor layer
   const S = OV / OVW;
-  let tx = 0, ty = 0, dist = 560;        // camera target and distance
+  let tx = 0, ty = 0, th = 0, dist = 560, tp = false; // camera target, distance, behind-the-back view
   let dark = 0;
   const v3 = () => new THREE.Vector3();
   let tmpV;
@@ -111,12 +111,17 @@
   }
   const blds = [];
   // buildings between the camera and the player turn see-through
-  function fadeBlockers(camY, camZ) {
+  function fadeBlockers() {
+    const c = camera.position, hx = tx, hy = th + 14, hz = ty;
+    const mx0 = Math.min(c.x, hx) - 30, mx1 = Math.max(c.x, hx) + 30, mz0 = Math.min(c.z, hz) - 30, mz1 = Math.max(c.z, hz) + 30;
     for (const b of blds) {
       let f = false;
-      if (b.y0 > ty - 30 && b.y0 < camZ && b.x0 < tx + 60 && b.x1 > tx - 60) {
-        const lineH = (b.y0 - ty) / (camZ - ty) * camY;  // height of the view line above the building's front
-        f = b.h + (b.m.position.y - b.h / 2) > lineH - 10;
+      if (b.x1 > mx0 && b.x0 < mx1 && b.y1 > mz0 && b.y0 < mz1) {
+        const top = b.m.position.y + b.h / 2;
+        for (let i = 1; i < 12 && !f; i++) {
+          const k = i / 12, px = c.x + (hx - c.x) * k, py = c.y + (hy - c.y) * k, pz = c.z + (hz - c.z) * k;
+          if (py < top && px > b.x0 - 8 && px < b.x1 + 8 && pz > b.y0 - 8 && pz < b.y1 + 8) f = true;
+        }
       }
       if (f !== b.faded) {
         b.faded = f;
@@ -194,7 +199,8 @@
   // ground pieces: the 2D map, cut in squares, laid on the floor
   const tiles = new Map();
   function updateGround() {
-    const CH = LC.CH, ix0 = Math.floor((tx - 1300) / CH), ix1 = Math.floor((tx + 1300) / CH), iy0 = Math.floor((ty - 1700) / CH), iy1 = Math.floor((ty + 900) / CH);
+    const CH = LC.CH, gx = ox + OVW / 2, gy = oy + OVW / 2, RR = tp ? 1400 : 1300;
+    const ix0 = Math.floor((gx - RR) / CH), ix1 = Math.floor((gx + RR) / CH), iy0 = Math.floor((gy - RR) / CH), iy1 = Math.floor((gy + RR) / CH);
     let made = 0;
     for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) {
       const k = ix + ',' + iy;
@@ -211,8 +217,8 @@
       }
       t.userData.seen = performance.now();
     }
-    if (tiles.size > 70) {
-      const old = [...tiles.entries()].sort((a, b) => a[1].userData.seen - b[1].userData.seen).slice(0, tiles.size - 70);
+    if (tiles.size > 90) {
+      const old = [...tiles.entries()].sort((a, b) => a[1].userData.seen - b[1].userData.seen).slice(0, tiles.size - 90);
       for (const [k, t] of old) { ground.remove(t); t.geometry.dispose(); t.material.map.dispose(); t.material.dispose(); tiles.delete(k); }
     }
   }
@@ -250,7 +256,7 @@
     const sw = Math.sin(e.walk || 0) * 0.6;
     u.legL.rotation.z = sw; u.legR.rotation.z = -sw; u.armL.rotation.z = -sw * 0.8; u.armR.rotation.z = sw * 0.8;
     g.position.set(e.x, 0, e.y); g.rotation.set(0, -e.a, 0);
-    g.scale.setScalar((e.sc || 1) * 1.25);
+    g.scale.setScalar((e.sc || 1) * (tp ? 0.8 : 1.25));
   }
 
   // one kind of model per vehicle family
@@ -393,18 +399,38 @@
 
   // ---------------- each frame ----------------
   // cam: the 2D camera {x, y, z}; zk: zoom compared with normal; dk: night 0..0.62
-  R3.begin = function (cx, cy, zk, dk, flying) {
+  // view: { tp: camera behind the player, yaw: where it looks, kind: 'walk' | 'car' | 'air', alt: 0..1 }
+  R3.begin = function (cx, cy, zk, dk, flying, view) {
     R3.active = true;
     gl.style.display = 'block';
     tx = cx; ty = cy; dark = dk;
-    dist = (flying ? 900 : 560) / Math.max(0.45, zk);
-    // camera: behind and above, looking north like the 2D map
-    const pitch = 0.98;
-    camera.position.set(tx, Math.sin(pitch) * dist, ty + Math.cos(pitch) * dist);
-    camera.lookAt(tx, 0, ty - 40);
+    tp = R3.tp = !!(view && view.tp);
+    let fx = 0, fy = -1;
+    if (tp) {
+      // behind the player's back, a little above the head
+      const yaw = view.yaw, kind = view.kind;
+      fx = Math.cos(yaw); fy = Math.sin(yaw);
+      th = kind === 'air' ? 6 + (view.alt || 0) * 170 : 0;
+      const back = kind === 'air' ? 300 : kind === 'car' ? 175 + (view.speed || 0) * 0.12 : 115;
+      const up = kind === 'air' ? 120 : kind === 'car' ? 78 : 58;
+      camera.fov = kind === 'walk' ? 60 : 64; camera.updateProjectionMatrix();
+      camera.position.set(tx - fx * back, th + up, ty - fy * back);
+      camera.lookAt(tx + fx * 90, th + 14, ty + fy * 90);
+      scene.fog.near = 700; scene.fog.far = 2300;
+    } else {
+      th = 0;
+      dist = (flying ? 900 : 560) / Math.max(0.45, zk);
+      // camera: behind and above, looking north like the 2D map
+      const pitch = 0.98;
+      if (camera.fov !== 45) { camera.fov = 45; camera.updateProjectionMatrix(); }
+      camera.position.set(tx, Math.sin(pitch) * dist, ty + Math.cos(pitch) * dist);
+      camera.lookAt(tx, 0, ty - 40);
+      scene.fog.near = 1500; scene.fog.far = 3200;
+    }
     camera.updateMatrixWorld();
-    // floor layer around the target
-    ox = Math.round(tx - OVW / 2); oy = Math.round(ty - OVW * 0.62);
+    // floor layer around the target, pushed ahead in the looking direction
+    const ahead = tp ? 620 : 0;
+    ox = Math.round(tx + fx * ahead - OVW / 2); oy = Math.round(ty + fy * ahead - OVW / 2 + (tp ? 0 : -OVW * 0.12));
     overlay.position.set(ox + OVW / 2, 0.8, oy + OVW / 2);
     ovCtx.setTransform(1, 0, 0, 1, 0, 0); ovCtx.clearRect(0, 0, OV, OV);
     ovCtx.setTransform(S, 0, 0, S, -ox * S, -oy * S);
@@ -414,9 +440,21 @@
   };
   R3.vis = (x, y, m) => x > ox - m && x < ox + OVW + m && y > oy - m && y < oy + OVW + m;
   R3.project = function (x, y, h) {
+    if (tp && Math.hypot(x - tx, y - ty) > 750) return null; // no name tags far away
     tmpV.set(x, h || 0, y).project(camera);
     if (tmpV.z > 1 || tmpV.z < -1) return null;
     return [(tmpV.x + 1) / 2 * window.innerWidth, (1 - tmpV.y) / 2 * window.innerHeight];
+  };
+  // where to put a name tag on screen: above the person or vehicle it belongs to
+  R3.anchor = function (x, y) {
+    if (!tp) return R3.project(x, y, 24);
+    let best = null, bd = 80;
+    for (const e of ents) if (Math.abs(e.x - x) < 1.5) { const d = Math.abs(e.y - y); if (d < bd) { bd = d; best = e; } }
+    if (!best) return R3.project(x, y, 10);
+    const dy = y - best.y;
+    const top = best.k === 'p' ? 22 * (best.sc || 1) : (best.alt > 0.05 ? 6 + best.alt * 200 : 0) + 22;
+    if (dy < 0) { const p = R3.project(best.x, best.y, top + 4); if (p) p[1] -= Math.max(0, -dy - 22) * 0.9; return p; }
+    const p = R3.project(best.x, best.y, 0); if (p) p[1] += dy * 0.7; return p;
   };
   R3.toWorld = function (sx, sy) {
     const nx = sx / window.innerWidth * 2 - 1, ny = -(sy / window.innerHeight * 2 - 1);
@@ -473,7 +511,7 @@
     for (const m of nightMats) m.emissiveIntensity = k * 1.1;
     if (lampHead) lampHead.material.emissiveIntensity = k * 2;
     updateGround();
-    fadeBlockers(camera.position.y, camera.position.z);
+    fadeBlockers();
     renderer.render(scene, camera);
   };
   R3.info = () => renderer && renderer.info.render;
