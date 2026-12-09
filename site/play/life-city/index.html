@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1220">
+  <title>مدينة الحياة</title>
+  <link rel="stylesheet" href="style.css">
+  <script>
+    // In the app, the copy inside the APK only hands the account key over and opens the
+    // live game from the website (unless offline). In a browser nothing happens here.
+    (function () {
+      try {
+        var A = window.AndroidApp;
+        if (!A || !A.remoteUrl || location.hostname !== 'appassets.androidplatform.net' || location.search.indexOf('offline') >= 0) return;
+        var t = localStorage.getItem('lc_token');
+        if (t && !A.getToken()) A.setToken(t);
+        var url = A.remoteUrl();
+        if (url) { window.LC_REDIRECT = true; location.replace(url); }
+      } catch (e) { /* keep playing the local copy */ }
+    })();
+  </script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <!-- start screen -->
+  <div id="login" class="screen">
+    <div class="login-card">
+      <div class="logo">🌆 مدينة الحياة</div>
+      <div class="tag">حياة واقعية أونلاين — اشتغل، اجمع فلوس، واعيش المدينة مع ناس حقيقيين</div>
+      <div id="news" class="news hidden"></div>
+      <div id="login-new">
+        <input id="name" maxlength="16" placeholder="اكتب اسم شخصيتك" autocomplete="off">
+        <div class="label">اختر شكلك</div>
+        <div id="skins" class="skins"></div>
+      </div>
+      <div id="login-back" class="hidden">
+        <div class="welcome">أهلًا <b id="back-name"></b> 👋</div>
+        <div id="back-money" class="muted"></div>
+      </div>
+      <button id="enter" class="btn big green">🚀 ادخل المدينة</button>
+      <div id="login-msg" class="msg"></div>
+      <div class="login-links">
+        <button id="restore" class="link">🔑 عندي حساب (رمز استرجاع)</button>
+        <button id="about" class="link">ℹ️ عن اللعبة</button>
+      </div>
+      <div id="unofficial" class="warn hidden">⚠️ نسخة غير رسمية — حمّل اللعبة من zaid5195.github.io/apps</div>
+    </div>
+  </div>
+
+  <!-- in-game interface -->
+  <div id="hud" class="hidden">
+    <div id="stats">
+      <div id="money">$0</div>
+      <div id="jobline"></div>
+      <div class="bars">
+        <div class="bar" title="الجوع"><span>🍔</span><i id="hunger"></i></div>
+        <div class="bar" title="العطش"><span>🥤</span><i id="thirst"></i></div>
+      </div>
+      <div id="salary" class="muted small"></div>
+      <div id="netdot" class="small"></div>
+    </div>
+    <div id="mission" class="hidden"></div>
+    <div id="jailbar" class="hidden"></div>
+    <canvas id="minimap" width="140" height="140"></canvas>
+
+    <div id="chatlog"></div>
+
+    <div id="joyzone"></div>
+    <div id="joy" class="hidden"><div id="knob"></div></div>
+
+    <div id="rbtns">
+      <button id="btn-action" class="rbtn big hidden"></button>
+      <div class="row">
+        <button id="btn-siren" class="rbtn hidden">🚨</button>
+        <button id="btn-horn" class="rbtn hidden">📯</button>
+        <button id="btn-car" class="rbtn hidden">🚗</button>
+      </div>
+    </div>
+    <div id="bbtns">
+      <button id="btn-phone" class="pill">📱 الجوال</button>
+      <button id="btn-chat" class="pill">💬</button>
+    </div>
+  </div>
+
+  <div id="chatbox" class="hidden">
+    <input id="chatin" maxlength="90" placeholder="اكتب رسالة للمدينة…" autocomplete="off" enterkeyhint="send">
+    <button id="chatsend" class="btn green">إرسال</button>
+    <button id="chatclose" class="btn">✖</button>
+  </div>
+
+  <!-- the phone and place menus -->
+  <div id="phone" class="hidden">
+    <div class="phone-top"><button id="phone-back" class="link">→ رجوع</button><span id="phone-title">الجوال</span><button id="phone-close" class="link">✖</button></div>
+    <div id="phone-body"></div>
+  </div>
+  <div id="sheet" class="hidden">
+    <div class="sheet-card">
+      <div class="sheet-top"><span id="sheet-title"></span><button id="sheet-close" class="link">✖</button></div>
+      <div id="sheet-body"></div>
+    </div>
+  </div>
+
+  <div id="toasts"></div>
+
+  <script src="supabase.js"></script>
+  <script src="js/world.js"></script>
+  <script src="js/net.js"></script>
+  <script src="js/draw.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>

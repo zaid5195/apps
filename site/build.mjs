@@ -207,6 +207,9 @@ if (existsSync(join(reelDir, 'public'))) {
 }
 const translateDir = join(root, 'translate');
 if (existsSync(translateDir)) cpSync(translateDir, join(out, 'translate'), { recursive: true });
+// Games played live from the website (the app opens them, so updates need no new APK).
+const playDir = join(root, 'play');
+if (existsSync(playDir)) cpSync(playDir, join(out, 'play'), { recursive: true });
 const cfgDir = join(root, 'config');
 if (existsSync(cfgDir)) cpSync(cfgDir, join(out, 'config'), { recursive: true });
 for (const a of apps) {

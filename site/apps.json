@@ -231,6 +231,10 @@
         {
           "key": "chat",
           "label": "الدردشة"
+        },
+        {
+          "key": "liveUpdate",
+          "label": "التحديث المباشر من الموقع"
         }
       ],
       "dataUse": [
