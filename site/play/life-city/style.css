@@ -130,3 +130,13 @@ body.driving #joyzone, body.driving #joy { display: none; }
 .toast.good { border-color: #22c55e; color: #bbf7d0; }
 .toast.bad { border-color: #ef4444; color: #fecaca; }
 .toast.money { border-color: #22c55e; color: #4ade80; font-size: 20px; }
+
+#announce { position: absolute; top: 54px; left: 50%; transform: translateX(-50%); z-index: 9; max-width: min(560px, 74vw);
+  background: rgba(124,45,18,0.94); border: 2px solid #fb923c; border-radius: 14px; padding: 8px 18px; text-align: center;
+  font-weight: 700; font-size: 16px; box-shadow: 0 6px 24px rgba(0,0,0,0.5); animation: fadein .25s; pointer-events: none; }
+#announce b { display: block; color: #fed7aa; font-size: 13px; margin-bottom: 2px; }
+.daily { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-top: 8px; }
+.dday { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 7px 2px; text-align: center; font-size: 11px; font-weight: 700; color: #4ade80; }
+.dday b { display: block; font-size: 11px; color: #e2e8f0; margin-bottom: 3px; }
+.dday.got { opacity: 0.45; }
+.dday.now { background: #14532d; border: 2px solid #4ade80; transform: scale(1.06); }

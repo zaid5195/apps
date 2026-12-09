@@ -47,6 +47,8 @@
   const settings = JSON.parse(localStorage.getItem('lc_settings') || 'null') || { sound: true, night: true };
   let skinSel = (localStorage.getItem('lc_skin') | 0) % LC.SKINS.length;
   let gameTime = 0;
+  let robbery = null, lastCrimeAt = 0, wantedUntil = 0, doubleUntil = 0, lastNewsAt = 0, kickBase = null;
+  const stars = (n) => (n > 0 ? '⭐'.repeat(n) : '');
 
   const JOBS = {
     none: { name: 'بدون وظيفة', emoji: '🚶' },
@@ -463,6 +465,39 @@
 
   // ---------------- jobs ----------------
   function setMission(m) { mission = m; renderMission(); }
+
+  // ---------------- crime ----------------
+  function startRobbery(kind, pl) {
+    if (me.job === 'police') return toast('أنت شرطي! 👮 ما تسرق', 'bad');
+    if (inCar) return toast('انزل من السيارة أول', 'bad');
+    if (jailed() || robbery) return;
+    if (kind === 'shop' && Date.now() - lastCrimeAt < 90000) return toast('🚔 الشرطة منتبهة، انتظر ' + Math.ceil((90000 - (Date.now() - lastCrimeAt)) / 1000) + ' ثانية', 'bad');
+    closeSheet();
+    robbery = { kind, pl, t: 0, dur: kind === 'bank' ? 15 : 8 };
+    sfx.bad();
+    net.send('e', { k: 'alarm', x: Math.round(pl.x), y: Math.round(pl.y), place: pl.name, by: me.name });
+    toast(kind === 'bank' ? '💰 بدأت سرقة البنك! خلك جوا ' + robbery.dur + ' ثانية' : '🔫 بدأت السرقة! خلك جوا المحل ' + robbery.dur + ' ثواني', 'bad', 3000);
+    renderMission();
+  }
+  function updateRobbery(dt) {
+    const r = robbery;
+    if (!r || r.busy) return;
+    if (inCar || jailed() || dist(player, r.pl) > r.pl.r + 30) { robbery = null; toast('❌ فشلت السرقة، طلعت بدري', 'bad'); renderMission(); return; }
+    const before = Math.ceil(r.dur - r.t);
+    r.t += dt;
+    if (Math.ceil(r.dur - r.t) !== before) renderMission();
+    if (r.t >= r.dur) { r.busy = true; finishRobbery(r); }
+  }
+  async function finishRobbery(r) {
+    try {
+      const res = await net.rpc('rp_crime', { p_kind: r.kind });
+      lastCrimeAt = Date.now();
+      setMe(res.me); sfx.cash();
+      toast('💰 سرقت ' + money(res.loot) + '! صرت مطلوب ' + stars(res.me.wanted) + ' اهرب من الشرطة!', 'money', 5000);
+      addChat(null, '🚨 ' + me.name + ' سرق ' + r.pl.name + '! مطلوب ' + stars(res.me.wanted), true);
+    } catch (e) { fail(e); }
+    robbery = null; renderMission();
+  }
   function startMission() {
     if (!me || me.job === 'none') return setMission(null);
     const f = focus();
@@ -491,6 +526,7 @@
   }
   function renderMission() {
     const m = mission, box = $('mission');
+    if (robbery) { box.textContent = (robbery.kind === 'bank' ? '💰 تسرق البنك… ' : '🔫 تسرق المحل… ') + Math.max(0, Math.ceil(robbery.dur - robbery.t)) + ' ث — لا تطلع!'; box.classList.remove('hidden'); return; }
     if (!m) { box.classList.add('hidden'); return; }
     let t = '';
     const vt = LC.VEH[LC.JOB_VEH[m.job]];
@@ -593,16 +629,24 @@
   // ---------------- profile ----------------
   function setMe(p) {
     const jobChanged = me && me.job !== p.job;
+    const wantedChanged = me && (me.wanted || 0) !== (p.wanted || 0);
+    if (kickBase != null && p.kicked_at > kickBase) return kicked();
     me = p;
+    wantedUntil = p.wanted > 0 ? Date.now() + p.wanted_for * 1000 : 0;
+    doubleUntil = p.double_for > 0 ? Date.now() + p.double_for * 1000 : 0;
     salaryAt = Date.now() + p.salary_in * 1000;
     const wasJailed = jailed();
     jailUntil = p.jailed_for > 0 ? Date.now() + p.jailed_for * 1000 : 0;
-    if (jailed() && !wasJailed) { const j = LC.jail; player.x = (j.x0 + j.x1) / 2; player.y = (j.y0 + j.y1) / 2; if (inCar) exitCar(); toast('🔒 انقبض عليك! 60 ثانية في السجن', 'bad', 4000); }
-    if (jobChanged) net.updatePresence(me);
+    if (jailed() && !wasJailed) { const j = LC.jail; player.x = (j.x0 + j.x1) / 2; player.y = (j.y0 + j.y1) / 2; if (inCar) exitCar(); toast('🔒 انقبض عليك! ' + p.jailed_for + ' ثانية في السجن', 'bad', 4000); }
+    if (jobChanged || wantedChanged) net.updatePresence(me);
     renderHud();
   }
   async function refreshMe() {
-    try { setMe(await net.rpc('rp_me')); } catch (e) { if (String(e.message || '').indexOf('banned') >= 0) location.reload(); }
+    try { setMe(await net.rpc('rp_me')); } catch (e) { if (String(e.message || '').indexOf('banned') >= 0) kicked(); }
+  }
+  function kicked() {
+    try { sessionStorage.setItem('lc_kicked', '1'); } catch (e) { /* ignore */ }
+    location.reload();
   }
   function myHouse() {
     if (!me) return null;
@@ -615,7 +659,7 @@
     if (!me) return;
     $('money').textContent = money(me.money);
     const j = JOBS[me.job] || JOBS.none;
-    $('jobline').textContent = j.emoji + ' ' + me.name + ' · ' + j.name;
+    $('jobline').textContent = j.emoji + ' ' + me.name + ' · ' + j.name + (me.wanted > 0 ? ' ' + stars(me.wanted) : '');
     $('hunger').style.transform = 'scaleX(' + clamp(needs.hunger / 100, 0, 1) + ')';
     $('thirst').style.transform = 'scaleX(' + clamp(needs.thirst / 100, 0, 1) + ')';
     $('hunger').style.background = needs.hunger < 25 ? '#ef4444' : '#f59e0b';
@@ -646,7 +690,7 @@
       if (me && p.id === me.id) continue;
       let r = remotes.get(p.id);
       if (!r) { r = { id: p.id, x: -999, y: -999, tx: -999, ty: -999, a: 0, ta: 0, walk: 0, v: '', car: 0, seen: 0 }; remotes.set(p.id, r); }
-      Object.assign(r, { name: p.name, skin: p.skin, job: p.job, admin: p.admin });
+      Object.assign(r, { name: p.name, skin: p.skin, job: p.job, admin: p.admin, wanted: p.wanted | 0 });
     }
     for (const id of [...remotes.keys()]) if (!ids.has(id)) remotes.delete(id);
     // someone new arrived: send our position right away so they see us
@@ -672,7 +716,15 @@
   net.onEvent = function (e) {
     if (!e || !me) return;
     if (e.k === 'horn') { const f = focus(); const d = Math.hypot(e.x - f.x, e.y - f.y); if (d < 700) sfx.horn(0.1 * (1 - d / 700)); return; }
+    if (e.k === 'alarm') {
+      addChat(null, '🚨 بلاغ: سرقة في ' + e.place + '!', true);
+      if (me.job === 'police') { toast('🚨 بلاغ: سرقة في ' + e.place + '! روح بسرعة', 'bad', 5000); sfx.bad(); waypoint = { x: e.x, y: e.y, label: '🚨 ' + e.place }; }
+      else { const f = focus(); if (Math.hypot(e.x - f.x, e.y - f.y) < 600) toast('🚨 فيه سرقة قريبة منك!', 'bad'); }
+      return;
+    }
+    if (e.k === 'news') { checkNews(true); return; }
     if (e.to !== me.id) return;
+    if (e.msg) toast(String(e.msg).slice(0, 80), 'bad', 4000);
     if (e.k === 'pay') { toast('💸 ' + e.by + ' حوّل لك ' + money(e.amt), 'money', 3500); sfx.cash(); }
     if (e.k === 'fine') { toast('👮 ' + e.by + ' خالفك ' + money(e.amt), 'bad', 4000); sfx.bad(); }
     if (e.k === 'arrest') { toast('👮 ' + e.by + ' قبض عليك!', 'bad', 4000); }
@@ -752,7 +804,7 @@
   // ---------------- places ----------------
   function openPlace(pl) {
     if (pl.id === 'hall') return jobMenu();
-    if (pl.id === 'bank') return openSheet('🏦 البنك', bankNodes());
+    if (pl.id === 'bank') return openSheet('🏦 البنك', bankNodes().concat(me.job === 'police' ? [] : [el('button', { class: 'btn big red', style: 'margin-top:10px', onclick: () => startRobbery('bank', pl) }, '💰 اسرق البنك (+4 ⭐)')]));
     if (pl.id === 'market' || pl.id === 'shop') return foodMenu(pl);
     if (pl.id === 'dealer') return dealerMenu();
     if (pl.id === 'garage') return garageMenu();
@@ -801,7 +853,8 @@
     };
     openSheet(pl.emoji + ' ' + pl.name, [el('div', { class: 'list' },
       item({ em: '🍔', title: 'وجبة', sub: 'تشبعك +45', price: '$25', onClick: () => buy('food') }),
-      item({ em: '🥤', title: 'مشروب بارد', sub: 'يرويك +45', price: '$10', onClick: () => buy('drink') }))]);
+      item({ em: '🥤', title: 'مشروب بارد', sub: 'يرويك +45', price: '$10', onClick: () => buy('drink') }),
+      me.job === 'police' ? null : item({ em: '🔫', title: 'اسرق المحل', sub: 'فلوس سريعة… بس تصير مطلوب ⭐⭐ والشرطة تدورك', cls: 'dim', onClick: () => startRobbery('shop', pl) }))]);
   }
   function dealerMenu() {
     const list = el('div', { class: 'list' });
@@ -909,12 +962,10 @@
     row.append(item({ em: '📍', title: 'حدد مكانه على الخريطة', onClick: () => { waypoint = { x: r.x, y: r.y, label: r.name, follow: r.id }; closeSheet(); } }));
     if (me.job === 'police' && r.job !== 'police') {
       for (const amt of [100, 300, 1000]) row.append(item({ em: '📝', title: 'مخالفة', price: money(amt), cls: near ? '' : 'dim', onClick: () => police('fine', r, amt, near) }));
-      row.append(item({ em: '🔒', title: 'اقبض عليه (60 ثانية سجن)', cls: near ? '' : 'dim', onClick: () => police('arrest', r, 0, near) }));
+      row.append(item({ em: '🔒', title: r.wanted ? 'اقبض عليه — مطلوب ' + stars(r.wanted) : 'اقبض عليه (60 ثانية سجن)', sub: r.wanted ? 'مكافأة ' + money(100 + r.wanted * 150) : '', cls: near ? '' : 'dim', onClick: () => police('arrest', r, 0, near) }));
     }
     if (me.is_admin) {
-      row.append(item({ em: '🛡️', title: 'أدمن: أعطه $1000', onClick: () => admin('give', r, 1000) }));
-      row.append(item({ em: '🛡️', title: 'أدمن: اسحب $1000', onClick: () => admin('give', r, -1000) }));
-      row.append(item({ em: '⛔', title: 'أدمن: حظر', onClick: () => admin('ban', r) }));
+      row.append(item({ em: '🛡️', title: 'أدوات الأدمن', onClick: () => { closeSheet(); phoneShow('🛡️ ' + r.name, () => adminPlayerNodes(r)); } }));
     }
     nodes.push(row);
     openSheet('👤 ' + r.name, nodes);
@@ -923,17 +974,131 @@
     if (!near) return toast('لازم تكون قريب منه', 'bad');
     try {
       if (kind === 'fine') { const res = await net.rpc('rp_fine', { p_to: r.id, p_amount: amt }); setMe(res.me); toast('📝 خالفته ' + money(res.taken) + ' (لك 20%)', 'good'); net.send('e', { k: 'fine', to: r.id, by: me.name, amt: res.taken }); }
-      else { setMe(await net.rpc('rp_arrest', { p_to: r.id })); toast('🔒 قبضت على ' + r.name + ' (+$100)', 'good'); net.send('e', { k: 'arrest', to: r.id, by: me.name }); }
+      else { const before = me.money; setMe(await net.rpc('rp_arrest', { p_to: r.id })); toast('🔒 قبضت على ' + r.name + ' (+' + money(me.money - before) + ')', 'good'); net.send('e', { k: 'arrest', to: r.id, by: me.name }); addChat(null, '👮 ' + me.name + ' قبض على ' + r.name, true); }
       sfx.cash(); closeSheet();
     } catch (e) { fail(e); }
   }
-  async function admin(kind, r, amt) {
+  // ---------------- admin ----------------
+  async function adminCall(fn, args, ok) {
+    try { await net.rpc(fn, args); toast(ok || '✅ تم', 'good'); return true; } catch (e) { fail(e); return false; }
+  }
+  function adminHomeNodes() {
+    const inp = el('input', { class: 'field', maxlength: '160', placeholder: 'اكتب إعلان يوصل لكل اللاعبين…' });
+    const dbl = (mn) => el('button', { class: 'btn ' + (mn ? 'green' : 'red'), onclick: async () => {
+      if (await adminCall('rp_admin_double', { p_minutes: mn }, mn ? '💰 شغّلت الراتب المضاعف ' + mn + ' دقيقة' : 'وقفت المضاعف')) { net.send('e', { k: 'news' }); await checkNews(true); phoneShow('🛡️ لوحة الأدمن', adminHomeNodes, false); }
+    } }, mn ? mn + ' د' : 'إيقاف');
+    const list = el('div', { class: 'list' });
+    const others = [...remotes.values()].filter((r) => r.name && r.name !== '…');
+    if (!others.length) list.append(el('div', { class: 'note' }, 'ما فيه لاعبين متصلين غيرك الحين.'));
+    for (const r of others) list.append(item({ em: (JOBS[r.job] || JOBS.none).emoji, title: r.name + (r.wanted ? ' ' + stars(r.wanted) : ''), sub: (JOBS[r.job] || JOBS.none).name + (r.jail ? ' · 🔒' : ''), onClick: () => phoneShow('🛡️ ' + r.name, () => adminPlayerNodes(r)) }));
+    return [
+      el('div', { class: 'note', style: 'font-weight:700' }, '📢 إعلان للمدينة'), inp,
+      el('button', { class: 'btn big blue', onclick: async () => {
+        const t = inp.value.trim();
+        if (!t) return toast('اكتب الإعلان أول', 'bad');
+        if (await adminCall('rp_admin_announce', { p_text: t }, '📢 انرسل الإعلان')) { inp.value = ''; net.send('e', { k: 'news' }); checkNews(true); }
+      } }, '📢 أرسل الإعلان'),
+      el('div', { class: 'note', style: 'font-weight:700;margin-top:10px' }, '💰 راتب مضاعف: كل المهمات ×2' + (doubleUntil > Date.now() ? ' — ✅ شغّال (' + Math.ceil((doubleUntil - Date.now()) / 60000) + ' د)' : '')),
+      el('div', { class: 'row2' }, dbl(10), dbl(30), dbl(60), dbl(0)),
+      el('div', { class: 'note', style: 'font-weight:700;margin-top:10px' }, '👥 المتصلين الحين (' + others.length + ')'), list,
+      el('button', { class: 'btn big', style: 'margin-top:8px', onclick: adminAll }, '📋 كل الحسابات (والمحظورين)'),
+    ];
+  }
+  function adminPlayerNodes(r) {
+    const act = (em, title, fn, args, ev, ok) => item({ em, title, onClick: async () => {
+      if (await adminCall(fn, Object.assign({ p_to: r.id }, args), ok)) { if (ev) net.send('e', Object.assign({ to: r.id, by: 'الأدمن' }, ev)); if (args && args.p_ban !== undefined) r.banned = args.p_ban; phoneShow('🛡️ ' + r.name, () => adminPlayerNodes(r), false); }
+    } });
+    const list = el('div', { class: 'list' },
+      act('💵', 'أعطه $1,000', 'rp_admin_give', { p_amount: 1000 }, { k: 'pay', amt: 1000 }),
+      act('💵', 'أعطه $10,000', 'rp_admin_give', { p_amount: 10000 }, { k: 'pay', amt: 10000 }),
+      act('➖', 'اسحب منه $1,000', 'rp_admin_give', { p_amount: -1000 }, { k: 'admin', msg: '🛡️ الأدمن سحب منك $1,000' }));
+    if (!r.offline) {
+      list.append(
+        act('⭐', 'خله مطلوب ⭐⭐⭐⭐⭐', 'rp_admin_set', { p_field: 'wanted', p_val: 5 }, { k: 'admin', msg: '🛡️ الأدمن خلاك مطلوب للشرطة!' }),
+        act('✨', 'امسح نجومه', 'rp_admin_set', { p_field: 'wanted', p_val: 0 }, { k: 'admin', msg: '🛡️ الأدمن مسح نجومك' }),
+        act('🔒', 'سجن 3 دقايق', 'rp_admin_set', { p_field: 'jail', p_val: 180 }, { k: 'admin', msg: '🛡️ الأدمن سجنك' }),
+        act('🔓', 'طلّعه من السجن', 'rp_admin_set', { p_field: 'jail', p_val: 0 }, { k: 'admin' }),
+        item({ em: '🧭', title: 'روح عنده', onClick: () => {
+          closePhone();
+          if (inCar && myCar) { myCar.x = r.x; myCar.y = r.y + 40; myCar.v = 0; if (carHits(myCar, myCar.x, myCar.y, myCar.a)) { exitCar(); player.x = r.x; player.y = r.y; } }
+          else { player.x = r.x; player.y = r.y; }
+          toast('🧭 وصلت عند ' + r.name);
+        } }),
+        act('👢', 'اطرده من السيرفر', 'rp_admin_kick', {}, { k: 'kick' }, '👢 طردته'));
+    }
+    list.append(r.banned
+      ? act('✅', 'فك الحظر', 'rp_admin_ban', { p_ban: false }, null, '✅ فكيت الحظر')
+      : act('⛔', 'احظره', 'rp_admin_ban', { p_ban: true }, { k: 'kick' }, '⛔ حظرته'));
+    return [el('div', { class: 'note' }, (r.offline ? '⚫ غير متصل' : '🟢 متصل') + (r.money != null ? ' · ' + money(r.money) : '')), list];
+  }
+  async function adminAll() {
     try {
-      if (kind === 'give') await net.rpc('rp_admin_give', { p_to: r.id, p_amount: amt });
-      else await net.rpc('rp_admin_ban', { p_to: r.id, p_ban: true });
-      net.send('e', { k: 'pay', to: r.id, by: 'الأدمن', amt: amt || 0 });
-      toast('✅ تم', 'good'); closeSheet();
+      const rows = await net.rpc('rp_admin_players');
+      const ago = (s) => (s < 120 ? 'الحين' : s < 7200 ? 'قبل ' + Math.round(s / 60) + ' دقيقة' : s < 172800 ? 'قبل ' + Math.round(s / 3600) + ' ساعة' : 'قبل ' + Math.round(s / 86400) + ' يوم');
+      const list = el('div', { class: 'list' });
+      for (const p of rows) {
+        if (p.id === me.id) continue;
+        const r = remotes.get(p.id) || { id: p.id, name: p.name, offline: true };
+        r.banned = p.banned; r.money = p.money;
+        list.append(item({ em: p.banned ? '⛔' : p.is_admin ? '🛡️' : (JOBS[p.job] || JOBS.none).emoji, title: p.name, sub: ago(p.seen_ago) + (p.banned ? ' · محظور' : ''), price: money(p.money), onClick: () => phoneShow('🛡️ ' + p.name, () => adminPlayerNodes(r)) }));
+      }
+      phoneShow('📋 كل الحسابات', [list]);
     } catch (e) { fail(e); }
+  }
+
+  // ---------------- news / double pay ----------------
+  async function checkNews(show) {
+    try {
+      const n = await net.news();
+      if (!n) return;
+      const was = doubleUntil > Date.now();
+      doubleUntil = n.double_for > 0 ? Date.now() + n.double_for * 1000 : 0;
+      if (show && !was && doubleUntil > Date.now()) { toast('💰 بدأ الراتب المضاعف! كل المهمات ×2 لمدة ' + Math.ceil(n.double_for / 60) + ' دقيقة', 'money', 6000); sfx.cash(); }
+      if (show && n.txt && n.at > lastNewsAt) announce(n.txt, n.by);
+      lastNewsAt = Math.max(lastNewsAt, n.at || 0);
+      renderHud();
+    } catch (e) { /* ignore */ }
+  }
+  function announce(txt, by) {
+    const b = $('announce');
+    b.innerHTML = '';
+    b.append(el('b', null, '📢 إعلان من ' + (by || 'الإدارة')), el('div', null, txt));
+    b.classList.remove('hidden');
+    sfx.chat();
+    clearTimeout(announce.t);
+    announce.t = setTimeout(() => b.classList.add('hidden'), 10000);
+    addChat(null, '📢 ' + txt, true);
+  }
+
+  // ---------------- daily reward ----------------
+  function dailyNodes(inPhone) {
+    const ready = me.daily_ready, streak = me.daily_streak || 0;
+    const cur = Math.min(7, ready ? streak + 1 : Math.max(1, streak));
+    const strip = el('div', { class: 'daily' });
+    for (let i = 1; i <= 7; i++) {
+      const got = i < cur || (!ready && i === cur && streak > 0);
+      strip.append(el('div', { class: 'dday' + (got ? ' got' : '') + (ready && i === cur ? ' now' : '') }, el('b', null, (got ? '✅ ' : '') + 'يوم ' + i), money(200 + (i - 1) * 100) + (i === 7 ? '+' : '')));
+    }
+    const close = () => (inPhone ? closePhone() : closeSheet());
+    return [
+      el('div', { class: 'note' }, 'ادخل كل يوم وخذ مكافأة. كل ما دخلت أيام ورا بعض تكبر المكافأة، وإذا فوّت يوم ترجع من البداية.'),
+      strip,
+      ready
+        ? el('button', { class: 'btn big green', style: 'margin-top:10px', onclick: async () => {
+          try { const res = await net.rpc('rp_daily'); setMe(res.me); sfx.cash(); toast('🎁 +' + money(res.reward) + ' — يوم ' + res.streak + ' ورا بعض!', 'money', 4000); close(); }
+          catch (e) { fail(e); }
+        } }, '🎁 خذ مكافأة اليوم — ' + money(200 + (cur - 1) * 100))
+        : el('div', { class: 'note', style: 'text-align:center;font-weight:700;margin-top:10px' }, '✅ أخذت مكافأة اليوم، تعال بكرة 👋'),
+    ];
+  }
+
+  // ---------------- wanted list (police) ----------------
+  function wantedNodes() {
+    const list = el('div', { class: 'list' });
+    const ws = [...remotes.values()].filter((r) => r.wanted > 0).sort((a, b) => b.wanted - a.wanted);
+    if (!ws.length) list.append(el('div', { class: 'note' }, '😇 ما فيه مطلوبين الحين. المدينة آمنة.'));
+    for (const r of ws) list.append(item({ em: '🦹', title: r.name + ' ' + stars(r.wanted), sub: 'مكافأة القبض ' + money(100 + r.wanted * 150), price: '📍', onClick: () => { waypoint = { x: r.x, y: r.y, label: r.name, follow: r.id }; closePhone(); toast('📍 تتبع ' + r.name); } }));
+    return [el('div', { class: 'note' }, 'اللاعبين اللي سرقوا. اقرب منهم واضغط عليهم عشان تقبض عليهم.'), list];
   }
 
   // ---------------- the phone ----------------
@@ -948,6 +1113,9 @@
       app('👥', 'اللاعبين', '#6d28d9', phonePlayers),
       app('🏆', 'الأغنى', '#ca8a04', topList),
       app('💬', 'الدردشة', '#0e7490', () => { closePhone(); openChat(); }),
+      app('🎁', 'اليومية', '#db2777', () => phoneShow('🎁 المكافأة اليومية', () => dailyNodes(true))),
+      me.job === 'police' ? app('🚨', 'المطلوبين', '#dc2626', () => phoneShow('🚨 المطلوبين', wantedNodes)) : null,
+      me.is_admin ? app('🛡️', 'الأدمن', '#7c3aed', () => phoneShow('🛡️ لوحة الأدمن', adminHomeNodes)) : null,
       app('⚙️', 'الإعدادات', '#475569', phoneSettings),
       app('ℹ️', 'عن اللعبة', '#334155', aboutApp));
     phoneShow('📱 الجوال', [grid, el('div', { class: 'note' }, '🕐 ' + clockText())]);
@@ -1183,10 +1351,10 @@
       for (const r of remotes.values()) {
         if (!vis(r.x, r.y, 60)) continue;
         const j = JOBS[r.job] || JOBS.none;
-        label(j.emoji + ' ' + r.name + (r.admin ? ' 🛡️' : ''), r.x, r.y - (r.v ? 34 : 24), r.job === 'police' ? '#93c5fd' : '#fff');
+        label(j.emoji + ' ' + r.name + (r.admin ? ' 🛡️' : '') + (r.wanted ? ' ' + stars(r.wanted) : ''), r.x, r.y - (r.v ? 34 : 24), r.wanted ? '#fca5a5' : r.job === 'police' ? '#93c5fd' : '#fff');
         if (r.bubble && now - r.bubbleT < 6000) bubble(r.bubble, r.x, r.y - (r.v ? 44 : 34));
       }
-      label((JOBS[me.job] || JOBS.none).emoji + ' ' + me.name, player.x, player.y - (inCar ? 34 : 24), '#bbf7d0');
+      label((JOBS[me.job] || JOBS.none).emoji + ' ' + me.name + (me.wanted ? ' ' + stars(me.wanted) : ''), player.x, player.y - (inCar ? 34 : 24), '#bbf7d0');
       if (player.bubble && now - player.bubbleT < 6000) bubble(player.bubble, player.x, player.y - (inCar ? 44 : 34));
       for (const pl of LC.places) if (vis(pl.x, pl.y, 60) && pl.id !== 'shop') label(pl.emoji + ' ' + pl.name, pl.x, pl.y + pl.r + 6, '#fde68a', 13);
 
@@ -1260,6 +1428,7 @@
       }
       if (waypoint && waypoint.follow) { const r = remotes.get(waypoint.follow); if (r) { waypoint.x = r.x; waypoint.y = r.y; } }
       updateMission(dt);
+      updateRobbery(dt);
       updateButtons();
       sendState(now);
       needs.hunger = Math.max(0, needs.hunger - dt * 0.07);
@@ -1270,7 +1439,8 @@
         slowTick = 0;
         renderHud(); renderMission(); renderMinimap();
         const sec = Math.max(0, Math.round((salaryAt - Date.now()) / 1000));
-        $('salary').textContent = '🕐 ' + clockText() + ' · 💵 راتبك بعد ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+        $('salary').textContent = '🕐 ' + clockText() + ' · 💵 راتبك بعد ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') + (doubleUntil > Date.now() ? ' · 💰×2' : '');
+        if (me.wanted > 0 && Date.now() > wantedUntil) { me.wanted = 0; net.updatePresence(me); toast('😮‍💨 الشرطة نستك، ما عدت مطلوب', 'good'); }
         if (sec <= 0 && !salaryBusy) paySalary();
         const jb2 = $('jailbar');
         if (jailed()) { jb2.textContent = '🔒 في السجن: ' + Math.ceil((jailUntil - Date.now()) / 1000) + ' ث'; jb2.classList.remove('hidden'); }
@@ -1373,6 +1543,7 @@
     mode = 'play';
     $('login').classList.add('hidden');
     $('hud').classList.remove('hidden');
+    kickBase = p.kicked_at || 0;
     setMe(p);
     const saved = JSON.parse(localStorage.getItem('lc_pos') || 'null');
     const h = myHouse();
@@ -1386,8 +1557,11 @@
     addChat(null, '👋 أهلًا ' + me.name + '! ' + (me.job === 'none' ? 'روح 🏛️ البلدية عشان تختار وظيفة.' : 'بالتوفيق في شغلك.'), true);
     if (me.job === 'none') waypoint = { x: LC.placeById.hall.x, y: LC.placeById.hall.y, label: 'البلدية' };
     setInterval(refreshMe, 60000);
+    checkNews(false);
+    if (me.daily_ready) setTimeout(() => { if (!$('sheet').classList.contains('hidden')) return; openSheet('🎁 المكافأة اليومية', dailyNodes(false)); }, 1800);
   }
 
+  try { if (sessionStorage.getItem('lc_kicked')) { sessionStorage.removeItem('lc_kicked'); $('login-msg').textContent = '👢 الأدمن طلّعك من السيرفر. تقدر ترجع تدخل.'; } } catch (e) { /* ignore */ }
   buildSkins();
   applyCfg();
   checkAccount();

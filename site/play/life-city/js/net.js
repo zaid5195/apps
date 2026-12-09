@@ -26,6 +26,9 @@
     not_police: 'هذا للشرطة بس',
     is_police: 'ما تقدر تقبض على شرطي',
     not_admin: 'هذا للأدمن بس',
+    police_crime: 'أنت شرطي! 👮 ما تسرق',
+    bank_cooldown: '🏦 خزنة البنك فاضية، جرّب بعد 10 دقايق',
+    daily_taken: '🎁 أخذت مكافأة اليوم، تعال بكرة',
   };
   LC.errorText = function (e) {
     const m = (e && (e.message || e.code || String(e))) || '';
@@ -78,6 +81,11 @@
         if (error) throw error;
         return data;
       },
+      async news() {
+        const { data, error } = await sb.rpc('rp_news');
+        if (error) throw error;
+        return data;
+      },
       connect(profile) {
         me = profile;
         if (ch) sb.removeChannel(ch);
@@ -98,7 +106,7 @@
         });
       },
       presence() {
-        return { id: me.id, name: me.name, skin: me.skin, job: me.job, admin: !!me.is_admin };
+        return { id: me.id, name: me.name, skin: me.skin, job: me.job, admin: !!me.is_admin, wanted: me.wanted || 0 };
       },
       updatePresence(profile) {
         me = profile;
@@ -126,9 +134,13 @@
         jobs_done: p.jobs_done, is_admin: true,
         jailed_for: Math.max(0, Math.round(p.jailed_until - now())),
         salary_in: Math.max(0, Math.round(600 - (now() - p.last_salary))),
+        wanted: (p.wanted_until || 0) > now() ? p.wanted : 0, wanted_for: Math.max(0, Math.round((p.wanted_until || 0) - now())),
+        daily_ready: p.last_daily !== today(), daily_streak: p.last_daily === today() || p.last_daily === today(-1) ? p.daily_streak : 0,
+        double_for: Math.max(0, Math.round((db.double || 0) - now())), kicked_at: 0,
       };
     };
     const fail = (code) => { throw new Error(code); };
+    const today = (k) => new Date(Date.now() + (k || 0) * 86400000).toISOString().slice(0, 10);
     const PRICES = { car_city: 1500, car_sport: 7000, car_super: 20000, car_jeep: 12000, house: 15000, food: 25, drink: 10, fuel: 40, repair: 150 };
     const fns = {
       rp_join(a) {
@@ -174,6 +186,30 @@
       rp_arrest() { if (db.me.job !== 'police') fail('not_police'); db.me.money += 100; return prof(); },
       rp_admin_give() { return prof(); },
       rp_admin_ban() { return prof(); },
+      rp_admin_kick() { return prof(); },
+      rp_admin_set() { return prof(); },
+      rp_admin_players() { return [{ id: 'bot0', name: 'سلطان', money: 48200, job: 'police', banned: false, is_admin: false, seen_ago: 30 }, { id: 'x9', name: 'مخرب', money: 20, job: 'none', banned: true, is_admin: false, seen_ago: 90000 }]; },
+      rp_admin_announce(a) { db.news = { txt: a.p_text, by: db.me.name, at: Math.floor(now()) }; return db.news; },
+      rp_admin_double(a) { db.double = now() + a.p_minutes * 60; return {}; },
+      rp_daily() {
+        const p = db.me;
+        if (p.last_daily === today()) fail('daily_taken');
+        const st = p.last_daily === today(-1) ? (p.daily_streak || 0) + 1 : 1;
+        const reward = 200 + Math.min(st - 1, 6) * 100;
+        p.money += reward; p.last_daily = today(); p.daily_streak = st;
+        return { reward, streak: st, me: prof() };
+      },
+      rp_crime(a) {
+        const p = db.me;
+        if (p.job === 'police') fail('police_crime');
+        let loot, add;
+        if (a.p_kind === 'shop') { if (now() - (p.last_crime || 0) < 90) fail('too_fast'); loot = 150 + Math.floor(Math.random() * 250); add = 2; }
+        else if (a.p_kind === 'bank') { if (now() - (p.last_bank || 0) < 600) fail('bank_cooldown'); loot = 1000 + Math.floor(Math.random() * 1500); add = 4; p.last_bank = now(); }
+        else fail('bad_item');
+        const st = Math.min(5, ((p.wanted_until || 0) > now() ? p.wanted : 0) + add);
+        p.money += loot; p.wanted = st; p.wanted_until = now() + 120 + st * 60; p.last_crime = now();
+        return { loot, me: prof() };
+      },
     };
     const bots = [];
     const net = {
@@ -185,6 +221,7 @@
         save();
         return JSON.parse(JSON.stringify(out));
       },
+      async news() { return Object.assign({ txt: null, by: null, at: 0 }, db.news || {}, { double_for: Math.max(0, Math.round((db.double || 0) - now())) }); },
       async top() {
         return [{ name: 'سلطان', money: 48200, jobs_done: 210 }, { name: 'نورة', money: 31050, jobs_done: 160 }, { name: db.me ? db.me.name : 'أنت', money: db.me ? db.me.money : 0, jobs_done: db.me ? db.me.jobs_done : 0 }];
       },
@@ -196,7 +233,7 @@
           const p = LC.randomSidewalk(r, 0, 0, 0);
           bots.push({ id: 'bot' + i, name: names[i], skin: (i * 3) % 12, job: jobs[i], x: p.x, y: p.y, a: 0, tx: p.x, ty: p.y });
         }
-        const list = () => [{ id: profile.id, name: profile.name, skin: profile.skin, job: profile.job }].concat(bots.map((b) => ({ id: b.id, name: b.name, skin: b.skin, job: b.job })));
+        const list = () => [{ id: profile.id, name: profile.name, skin: profile.skin, job: profile.job }].concat(bots.map((b, i) => ({ id: b.id, name: b.name, skin: b.skin, job: b.job, wanted: i === 4 ? 3 : 0 })));
         setTimeout(() => { net.onStatus && net.onStatus('SUBSCRIBED'); net.onPlayers && net.onPlayers(list()); }, 300);
         setInterval(() => {
           for (const b of bots) {
