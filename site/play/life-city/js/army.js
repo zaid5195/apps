@@ -335,7 +335,8 @@
   const shots = [], booms = [], smoke = [];
   LC.Army = {};
   const Army = LC.Army;
-  Army.shots = shots;
+  Army.shots = shots; Army.booms = booms; Army.smoke = smoke;
+  Army.fireH = 14; // height the next shot starts at (for the 3D view)
   function boom(x, y, size) {
     booms.push({ x, y, t: 0, size: size || 60 });
     for (let i = 0; i < 6; i++) smoke.push({ x: x + (Math.random() - 0.5) * size * 0.6, y: y + (Math.random() - 0.5) * size * 0.6, t: 0, life: 1.6 + Math.random(), r: size * (0.25 + Math.random() * 0.25), c: 'rgba(60,60,60,' });
@@ -346,7 +347,8 @@
   Army.rangeMult = () => 1; Army.dmgMult = () => 1; // the technology centre replaces these
   Army.fire = function (x, y, tx, ty, w, mine, obj) {
     const W = LC.WEAPONS[w], a = Math.atan2(ty - y, tx - x), d = Math.min(W.range * (mine ? Army.rangeMult() : 1), Math.hypot(tx - x, ty - y));
-    shots.push({ x, y, a, w, life: d / W.sp + (obj ? 0.8 : 0), mine, obj: obj || null, trail: [] });
+    shots.push({ x, y, a, w, life: d / W.sp + (obj ? 0.8 : 0), mine, obj: obj || null, trail: [], h0: Army.fireH });
+    shots[shots.length - 1].life0 = shots[shots.length - 1].life;
   };
   // a guided shot: steer toward its target; mine shots blow up next to anything they can hurt
   function guide(s, W, st) {
@@ -587,7 +589,9 @@
         s.aimA = Math.atan2(e.y - s.y, e.x - s.x);
         if (!s.moving) s.a = s.aimA;
         const n = W.multi || 1;
+        Army.fireH = s.veh && LC.VEH[s.veh].air ? 125 : 14;
         for (let k = 0; k < n; k++) Army.fire(s.x, s.y, e.x + (k - (n - 1) / 2) * 30, e.y, w, o.mine ? 'ai' : false, e);
+        Army.fireH = 14;
         if (Army.onSquadShot && Math.random() < 0.15) Army.onSquadShot(s.x, s.y, w);
       } else s.fireT = 0.5;
     }
@@ -596,7 +600,7 @@
   Army.barrage = function (x, y, mine) {
     for (let k = 0; k < 10; k++) setTimeout(() => {
       const tx = x + (Math.random() - 0.5) * 220, ty = y + (Math.random() - 0.5) * 220;
-      Army.fire(tx - 260, ty + 900, tx, ty, 'barrage', mine ? 'ai' : false);
+      Army.fireH = 420; Army.fire(tx - 260, ty + 900, tx, ty, 'barrage', mine ? 'ai' : false); Army.fireH = 14;
     }, 600 + k * 380);
   };
 
@@ -736,16 +740,17 @@
     }
   };
   Army.drawAir = function (c, t, vis, label) {
-    for (const p of smoke) if (vis(p.x, p.y, 40)) {
+    const flat = !(LC.R3 && LC.R3.active);
+    if (flat) for (const p of smoke) if (vis(p.x, p.y, 40)) {
       c.fillStyle = p.c + (0.45 * (1 - p.t / p.life)).toFixed(3) + ')'; c.beginPath(); c.arc(p.x, p.y, p.r, 0, 7); c.fill();
     }
-    for (const s of shots) {
+    if (flat) for (const s of shots) {
       const sw = LC.WEAPONS[s.w];
       c.strokeStyle = s.enemy ? 'rgba(248,113,113,0.7)' : sw.color || 'rgba(253,224,71,0.8)'; c.lineWidth = sw.width || (s.w === 'shell' ? 4 : 3);
       c.beginPath(); s.trail.forEach(([x, y], k) => (k ? c.lineTo(x, y) : c.moveTo(x, y))); c.lineTo(s.x, s.y); c.stroke();
       c.fillStyle = '#fff7ed'; c.beginPath(); c.arc(s.x, s.y, 3.5, 0, 7); c.fill();
     }
-    for (const b of booms) if (vis(b.x, b.y, b.size * 2)) {
+    if (flat) for (const b of booms) if (vis(b.x, b.y, b.size * 2)) {
       const k = b.t / 0.6, r = b.size * (0.4 + k * 0.9);
       const g = c.createRadialGradient(b.x, b.y, 2, b.x, b.y, r);
       g.addColorStop(0, 'rgba(255,255,220,' + (1 - k) + ')'); g.addColorStop(0.35, 'rgba(251,146,60,' + (0.9 - k * 0.8) + ')'); g.addColorStop(1, 'rgba(127,29,29,0)');

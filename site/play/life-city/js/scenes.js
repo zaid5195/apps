@@ -417,7 +417,7 @@
         if (o.t === 'c') {
           LC.drawCar(c, o.x, o.y, o.a, o.type, { color: o.color, siren: o.siren, t, dmg: o.dmg || 0 });
           if (o.ribbon) { c.save(); c.translate(o.x, o.y); c.rotate(o.a); c.fillStyle = '#f472b6'; c.fillRect(-4, -12, 8, 24); c.fillStyle = '#fde047'; c.beginPath(); c.arc(0, 0, 5, 0, 7); c.fill(); c.restore(); }
-          if (o.smoke) for (let k = 0; k < 4; k++) { const ph = (t * 0.6 + k / 4) % 1; c.fillStyle = 'rgba(80,80,80,' + (0.45 * (1 - ph)).toFixed(2) + ')'; c.beginPath(); c.arc(o.x + Math.cos(o.a) * 16 + ph * 14, o.y + Math.sin(o.a) * 16 - ph * 40, 8 + ph * 14, 0, 7); c.fill(); }
+          if (o.smoke && !(LC.R3 && LC.R3.active)) for (let k = 0; k < 4; k++) { const ph = (t * 0.6 + k / 4) % 1; c.fillStyle = 'rgba(80,80,80,' + (0.45 * (1 - ph)).toFixed(2) + ')'; c.beginPath(); c.arc(o.x + Math.cos(o.a) * 16 + ph * 14, o.y + Math.sin(o.a) * 16 - ph * 40, 8 + ph * 14, 0, 7); c.fill(); }
           if (o.label && label) label(o.label, o.x, o.y - 32, '#fde68a', 11);
           if (o.say && bubble) bubble(o.say, o.x, o.y - 40);
         } else {

@@ -544,7 +544,9 @@
     const n = W.multi || 1;
     for (let k = 0; k < n; k++) {
       const ox = (k - (n - 1) / 2) * 40 * Math.cos(f.a + Math.PI / 2), oy = (k - (n - 1) / 2) * 40 * Math.sin(f.a + Math.PI / 2);
+      LC.Army.fireH = d.air ? 6 + (myCar.alt || 0) * (d.air === 'jet' ? 230 : 170) : d.L > 60 ? 20 : 14;
       LC.Army.fire(sx, sy, tg.x + ox, tg.y + oy, d.weapon, true, tg.obj);
+      LC.Army.fireH = 14;
       net.send('e', { k: 'fx', x: Math.round(sx), y: Math.round(sy), tx: Math.round(tg.x + ox), ty: Math.round(tg.y + oy), w: d.weapon });
     }
     sfx.shoot();
@@ -2152,6 +2154,7 @@
     if (m.stage === 'fire') {
       const k = Math.max(0.25, 1 - m.hold / 4);
       ctx.fillStyle = 'rgba(40,40,40,0.35)'; ctx.beginPath(); ctx.arc(x + 10, y - 14, 26 * k, 0, 7); ctx.fill();
+      if (LC.R3 && LC.R3.active) { LC.R3.fire(x, y, 1.6 * k + 0.4, 0); LC.R3.fire(x + 14, y + 6, k, 0); } else
       for (let i = 0; i < 5; i++) {
         const fx = x + Math.cos(i * 1.3) * 12, fy = y + Math.sin(i * 1.7) * 8, fl = 1 + Math.sin(t * 12 + i) * 0.25;
         ctx.fillStyle = i % 2 ? 'rgba(249,115,22,0.9)' : 'rgba(250,204,21,0.9)';

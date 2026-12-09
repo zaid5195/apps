@@ -407,6 +407,7 @@
       if (d.kind === 'fire' || d.kind === 'quake') {
         const b = s.b;
         if (d.kind === 'quake') { c.fillStyle = 'rgba(68,64,60,0.8)'; for (let k = 0; k < 9; k++) { const r2 = LC.rng(k + d.slot)(); c.fillRect(p.x - 30 + k * 7, p.y - 8 + r2 * 12, 6 + r2 * 6, 5); } }
+        if (LC.R3 && LC.R3.active) { for (let k = 0; k < 5; k++) LC.R3.fire(b.x0 + ((k + 0.5) / 5) * (b.x1 - b.x0), (b.y0 + b.y1) / 2 + Math.sin(k * 3) * (b.y1 - b.y0) * 0.25, 1.6, d.kind === 'fire' ? b.h3 || 0 : 0); } else
         for (let k = 0; k < 7; k++) {
           const fx = b.x0 + ((k + 0.5) / 7) * (b.x1 - b.x0), fy = (b.y0 + b.y1) / 2 + Math.sin(k * 3) * (b.y1 - b.y0) * 0.25;
           const h = 20 + Math.sin(t * 9 + k * 1.7) * 8;

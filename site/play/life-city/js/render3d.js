@@ -135,7 +135,7 @@
     for (const lot of LC.lots) for (const b of lot.buildings) {
       const w = b.x1 - b.x0, d = b.y1 - b.y0;
       if (b.house) {
-        const h = 30;
+        const h = 30; b.h3 = h + 22;
         const wall = sideMat('#eadfca', Math.max(w, d), h, false, true);
         box(b.x0, b.y0, b.x1, b.y1, h, [wall, wall, new THREE.MeshLambertMaterial({ color: b.roof }), bottom, wall, wall]);
         const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.hypot(w, d) / 2 * 1.02, 22, 4, 1), new THREE.MeshLambertMaterial({ color: b.roof }));
@@ -147,6 +147,7 @@
       if (b.tower) h = 130 + ((b.seed | 0) % 6) * 38;
       else if (b.big) { h = 85; wallC = new THREE.Color('#e5e7eb'); }
       else if (b.shop) h = 44;
+      b.h3 = h;
       const side = sideMat(wallC, Math.max(w, d), h, false, true);
       box(b.x0, b.y0, b.x1, b.y1, h, [side, side, new THREE.MeshLambertMaterial({ color: b.roof }), bottom, side, side]);
       if (b.tower) { // things on the roof
@@ -463,6 +464,107 @@
     const k = -o.y / dir.y;
     return { x: o.x + dir.x * k, y: o.z + dir.z * k };
   };
+  // ---------------- 3D effects: shots, explosions, smoke, fire ----------------
+  let puffTex = null, fxLight = null;
+  const fires = [], puffs = []; // fires asked for this frame; smoke made here (burning cars, fires)
+  R3.fire = function (x, y, size, h) { if (R3.active) fires.push({ x, y, s: size || 1, h: h || 0 }); };
+  function softTex() {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.65)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+    const t = new THREE.CanvasTexture(c); return t;
+  }
+  const spriteOf = (add) => () => new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTex, transparent: true, depthWrite: false, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, fog: !add }));
+  const beamGeo = () => new THREE.BoxGeometry(1, 1, 1);
+  function beamOf() { const m = new THREE.Mesh(beamGeo(), new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); return m; }
+  function ballOf() { return new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), new THREE.MeshBasicMaterial({ color: '#fb923c', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); }
+  function puff(sp, x, h, y, r, col, op) { sp.position.set(x, h, y); sp.scale.set(r, r, 1); sp.material.color.set(col); sp.material.opacity = op; }
+  // a beam between two 3D points
+  function beam(m, x0, h0, y0, x1, h1, y1, w, col, op) {
+    const dx = x1 - x0, dh = h1 - h0, dy = y1 - y0, L = Math.hypot(dx, dh, dy) || 0.01;
+    m.position.set((x0 + x1) / 2, (h0 + h1) / 2, (y0 + y1) / 2);
+    m.scale.set(L, w, w);
+    m.rotation.set(0, -Math.atan2(dy, dx), Math.atan2(dh, Math.hypot(dx, dy)), 'YZX');
+    m.material.color.set(col); m.material.opacity = op;
+  }
+  const near = (x, y, r) => Math.abs(x - tx) < r && Math.abs(y - ty) < r;
+  const rgbOf = (c) => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c || ''); return m ? new THREE.Color(+m[1] / 255, +m[2] / 255, +m[3] / 255) : new THREE.Color('#fde047'); };
+  const colCache = new Map();
+  const colOf = (c) => { let v = colCache.get(c); if (!v) { v = rgbOf(c); colCache.set(c, v); } return v; };
+  function drawFx(dt) {
+    if (!puffTex) { puffTex = softTex(); fxLight = new THREE.PointLight('#ffa34d', 0, 420, 1.6); scene.add(fxLight); }
+    const A = LC.Army, t = performance.now() / 1000, R = tp ? 1300 : 1500;
+    let lightB = null, lightK = 0;
+    // explosions: a hot white core, an orange fireball and a dark ring of smoke, plus a flash of light
+    if (A && A.booms) for (const b of A.booms) if (near(b.x, b.y, R)) {
+      const k = b.t / 0.6, r = b.size * (0.35 + k * 0.75);
+      // a cluster of flame puffs that swell and darken, with a bright core
+      for (let i = 0; i < 7; i++) {
+        const ang = i * 2.4 + b.size, d = i ? r * 0.38 : 0, up = r * (0.35 + (i % 3) * 0.22) + k * r * 0.5;
+        const col = k < 0.25 ? '#fde68a' : k < 0.55 ? (i % 2 ? '#f97316' : '#fb923c') : '#7c2d12';
+        puff(take('fxfire', spriteOf(false)), b.x + Math.cos(ang) * d, up, b.y + Math.sin(ang) * d, r * (0.9 + (i % 2) * 0.35), col, Math.min(1, 1.6 * (1 - k)));
+      }
+      puff(take('fxglow', spriteOf(true)), b.x, r * 0.45, b.y, r * 1.6 * (1 - k * 0.5), '#ffedb3', 1 - k);
+      if (1 - k > lightK) { lightK = 1 - k; lightB = b; }
+    }
+    if (lightB) { fxLight.position.set(lightB.x, 40, lightB.y); fxLight.intensity = lightK * 9000 * (lightB.size / 60); fxLight.distance = lightB.size * 7; }
+    else fxLight.intensity = 0;
+    // smoke: rises and grows; jet show trails stay up in the sky
+    let n = 0;
+    if (A && A.smoke) for (let i = A.smoke.length - 1; i >= 0 && n < 140; i--) {
+      const p = A.smoke[i]; if (!near(p.x, p.y, R)) continue;
+      const k = p.t / p.life, show = p.c.indexOf('60,60,60') < 0;
+      const h = show ? 235 : 10 + p.r * 0.5 + p.t * 34;
+      puff(take('fxsmoke', spriteOf(false)), p.x, h, p.y, p.r * 2.4, show ? colOf(p.c) : '#4b4b4b', (show ? 0.7 : 0.6) * (1 - k));
+      n++;
+    }
+    // shots: a glowing streak with a bright head; lasers are long beams
+    if (A && A.shots) for (const s of A.shots) {
+      if (!near(s.x, s.y, R)) continue;
+      const W = LC.WEAPONS[s.w] || {}, tr = s.trail[0] || [s.x, s.y];
+      const h0 = s.h0 || 14, h = h0 > 24 && s.life0 ? Math.max(4, h0 * Math.max(0, s.life) / s.life0) : h0;
+      const hb = h0 > 24 && s.life0 ? Math.min(h0, h + h0 * 0.12) : h;
+      const col = s.enemy ? '#f87171' : W.color ? colOf(W.color) : s.w === 'shell' || s.w === 'heavy' ? '#fdba74' : '#fde047';
+      const w = Math.max(1.6, (W.width || (s.w === 'shell' ? 4 : 3)) * 0.8);
+      beam(take('fxbeam', beamOf), tr[0], hb, tr[1], s.x, h, s.y, w, col, 0.9);
+      const head = take('fxglow', spriteOf(true)); puff(head, s.x, h, s.y, w * 6, col, 1);
+      if (s.w === 'rocket' || s.w === 'missile' || s.w === 'missile2' || s.w === 'sam' || s.w === 'hyper') { // rockets leave smoke
+        if (Math.random() < 0.5) puffs.push({ x: s.x, y: s.y, h, t: 0, life: 0.9, r: 7, c: '#9ca3af', up: 6 });
+      }
+    }
+    // iron dome interceptors: a thin line rising from the battery
+    const T = LC.Tech;
+    if (T && T.intercepts) for (const it of T.intercepts) {
+      if (it.hit) continue;
+      const k = Math.min(1, it.t / it.at), x = it.fx + (it.s.x - it.fx) * k, y = it.fy + (it.s.y - it.fy) * k;
+      beam(take('fxbeam', beamOf), it.fx, 2, it.fy, x, 14 + k * 30, y, 1.6, '#67e8f9', 0.95);
+      puff(take('fxglow', spriteOf(true)), x, 14 + k * 30, y, 12, '#ecfeff', 1);
+    }
+    // fires: flickering flames and black smoke going up
+    for (const f of fires) {
+      if (!near(f.x, f.y, R)) continue;
+      for (let i = 0; i < 4; i++) {
+        const ph = (t * 1.8 + i / 4) % 1, sz = f.s * (24 - ph * 12) * (1 + Math.sin(t * 13 + i) * 0.15);
+        puff(take('fxfire', spriteOf(false)), f.x + Math.sin(i * 2.1 + t * 3) * 6 * f.s, f.h + 6 + ph * 38 * f.s, f.y + Math.cos(i * 1.7) * 5 * f.s, sz, ph < 0.3 ? '#fde047' : ph < 0.65 ? '#f97316' : '#b91c1c', Math.min(1, 1.5 * (1 - ph)));
+      }
+      if (Math.random() < 0.5) { const i = 0;
+        puff(take('fxglow', spriteOf(true)), f.x, f.h + 8 * f.s, f.y, 30 * f.s, '#f59e0b', 0.35 + Math.sin(t * 17) * 0.1);
+      }
+      if (Math.random() < 0.25) puffs.push({ x: f.x, y: f.y, h: f.h + 30 * f.s, t: 0, life: 2.2, r: 10 * f.s, c: '#262626', up: 28 });
+    }
+    fires.length = 0;
+    // smoke from wrecked or burning cars
+    for (const e of ents) if (e.k === 'v' && e.o && (e.o.smoke || (e.o.dmg || 0) > 0.6) && Math.random() < 0.12) puffs.push({ x: e.x, y: e.y, h: 14, t: 0, life: 1.8, r: 7, c: '#3f3f46', up: 26 });
+    for (let i = puffs.length - 1; i >= 0; i--) {
+      const p = puffs[i]; p.t += dt; if (p.t > p.life) { puffs.splice(i, 1); continue; }
+      const k = p.t / p.life;
+      puff(take('fxsmoke', spriteOf(false)), p.x + k * 10, p.h + p.t * p.up, p.y, p.r * (1.4 + k * 2.2), p.c, 0.55 * (1 - k));
+    }
+    if (puffs.length > 220) puffs.splice(0, puffs.length - 220);
+  }
+  let lastEnd = performance.now();
+
   R3.end = function (shadows) {
     catchOff();
     // soft round shadows under people and things in the air, and pools of light at night
@@ -492,6 +594,7 @@
     ovTex.needsUpdate = true;
     // models
     for (const p of pools.values()) p.used = 0;
+    const nowE = performance.now(); drawFx(Math.min(0.1, (nowE - lastEnd) / 1000)); lastEnd = nowE;
     for (const e of ents) {
       if (e.k === 'p') setPerson(take('p', makePerson), e);
       else setVeh(take('v:' + e.type, () => makeModel('veh', e.type)), e.x, e.y, e.a, e.type, e.o, e.alt);

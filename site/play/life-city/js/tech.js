@@ -424,7 +424,9 @@
       if (it.t > it.at + 0.3) intercepts.splice(i, 1);
     }
   };
+  Tech.intercepts = intercepts;
   Tech.drawAir = function (c, t, vis) {
+    if (LC.R3 && LC.R3.active) return;
     for (const it of intercepts) {
       if (it.hit) continue;
       const k = Math.min(1, it.t / it.at), x = it.fx + (it.s.x - it.fx) * k, y = it.fy + (it.s.y - it.fy) * k;
