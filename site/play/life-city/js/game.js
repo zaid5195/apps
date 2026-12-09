@@ -22,7 +22,7 @@
 
   // ---------------- canvas ----------------
   const cv = $('game'), hud = cv.getContext('2d');
-  let ctx = hud, R3ON = false; // in 3D, ctx is the floor layer and hud is the screen
+  let ctx = hud, R3ON = false, slowTold = false; // in 3D, ctx is the floor layer and hud is the screen
   const dark = document.createElement('canvas'), dctx = dark.getContext('2d');
   let DPR = 1, VW = 0, VH = 0;
   function resize() {
@@ -2100,7 +2100,7 @@
       skins.append(c);
     });
     phoneShow('⚙️ الإعدادات', [
-      el('div', { class: 'list' }, tg('🔊 الأصوات', 'sound'), tg('🌙 الليل والنهار', 'night'), tg3('🧊 عرض ثلاثي الأبعاد 3D', 'd3'), tg3('🎥 الكاميرا ورا ظهرك (3D)', 'tp'), tg('🌑 ظلال 3D (أبطأ)', 'shadows')),
+      el('div', { class: 'list' }, tg('🔊 الأصوات', 'sound'), tg('🌙 الليل والنهار', 'night'), tg3('🧊 عرض ثلاثي الأبعاد 3D', 'd3'), tg3('🎥 الكاميرا ورا ظهرك (3D)', 'tp'), tg('⚡ وضع خفيف (للجوالات الضعيفة)', 'lite'), tg('🌑 ظلال 3D (أبطأ)', 'shadows')),
       el('div', { class: 'label' }, '👕 غيّر شكلك'), skins,
       el('div', { class: 'label' }, '🔑 رمز حسابك (احفظه عشان ترجّع حسابك لو حذفت اللعبة — لا تعطيه أحد)'),
       el('div', { class: 'code' }, LC.token()),
@@ -2243,7 +2243,10 @@
     vis = (x, y, m) => x > vx0 - m && x < vx1 + m && y > vy0 - m && y < vy1 + m;
     LC.drawStatic(ctx, vx0, vy0, vx1, vy1);
     }
-    const finish3d = () => { if (!R3ON) return; R3ON = false; LC.R3.end(settings.shadows === true); ctx = hud; };
+    const finish3d = () => {
+      if (!R3ON) return; R3ON = false; LC.R3.lite = settings.lite === true; LC.R3.end(settings.shadows === true); ctx = hud;
+      if (LC.R3.slow && !slowTold && mode === 'play') { slowTold = true; toast(settings.lite ? '📱 جوالك يتعب مع 3D — تقدر تطفيه من ⚙️ الإعدادات' : '📱 اللعبة ثقيلة؟ شغّل «⚡ وضع خفيف» من ⚙️ الإعدادات'); }
+    };
     if (vroom) {
       ctx.fillStyle = '#0b1020'; ctx.fillRect(vx0 - 20, vy0 - 20, vx1 - vx0 + 40, vy1 - vy0 + 40);
       LC.drawRoom(ctx, vroom, t);

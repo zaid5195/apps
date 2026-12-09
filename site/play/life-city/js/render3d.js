@@ -11,7 +11,7 @@
   let THREE = null, ok = false, failed = false;
   let renderer, scene, camera, sun, hemi, gl;
   let ground, overlay, ovCanvas, ovCtx, ovTex;
-  const OV = 1024, OVW = 2048;           // floor layer: pixels, world units
+  const OV = 768, OVW = 1536;            // floor layer: pixels, world units
   let ox = 0, oy = 0;                    // world corner of the floor layer
   const S = OV / OVW;
   let tx = 0, ty = 0, th = 0, dist = 560, tp = false; // camera target, distance, behind-the-back view
@@ -26,6 +26,8 @@
     return ok;
   };
   R3.active = false;
+  let pr = 1, frameN = 0, ema = 16, lastTune = 0, slowFor = 0; // sharpness of the picture, tuned to the phone's speed
+  const PR_MAX = Math.min(window.devicePixelRatio || 1, 1.4), PR_MIN = 0.6;
   let lastShadow = null;
 
   // ---------------- setup ----------------
@@ -37,8 +39,8 @@
     gl.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;display:none';
     const top = document.getElementById('game');
     top.parentNode.insertBefore(gl, top);
-    renderer = new THREE.WebGLRenderer({ canvas: gl, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer = new THREE.WebGLRenderer({ canvas: gl, antialias: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(pr = Math.min(window.devicePixelRatio || 1, 1));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -86,61 +88,107 @@
   }
   let WIN_DAY, WIN_NIGHT;
   const nightMats = [];
-  function sideMat(color, w, h, glass, windows) {
-    const m = new THREE.MeshLambertMaterial({ color });
-    if (windows) {
-      m.map = WIN_DAY.clone(); m.map.repeat.set(Math.max(1, Math.round(w / 34)), Math.max(1, Math.round(h / 30))); m.map.needsUpdate = true;
-      m.emissiveMap = WIN_NIGHT.clone(); m.emissiveMap.repeat.copy(m.map.repeat); m.emissiveMap.needsUpdate = true;
-      m.emissive = new THREE.Color('#ffcf73'); m.emissiveIntensity = 0;
-      nightMats.push(m);
-    }
-    if (glass) { m.color = new THREE.Color('#9cc3dd'); }
-    return m;
-  }
   const shade = (hex, f) => { const c = new THREE.Color(hex); const hsl = {}; c.getHSL(hsl); c.setHSL(hsl.h, hsl.s, Math.max(0, Math.min(1, hsl.l + f))); return c; };
 
   // ---------------- static city ----------------
-  function box(x0, y0, x1, y1, h, mats) {
-    const w = x1 - x0, d = y1 - y0;
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mats);
-    m.position.set((x0 + x1) / 2, h / 2, (y0 + y1) / 2);
-    m.castShadow = true; m.receiveShadow = true;
-    scene.add(m);
-    if (h > 20) blds.push({ m, x0, y0, x1, y1, h, mats: [].concat(mats), faded: false });
-    return m;
+  // All buildings are joined into two big shapes (walls with windows, and plain parts) so the phone
+  // draws the whole city in two steps instead of hundreds.
+  const Mw = { pos: [], nor: [], uv: [], col: [], idx: [], n: 0 }, Ms = { pos: [], nor: [], uv: [], col: [], idx: [], n: 0 };
+  let meshW = null, meshS = null;
+  function addGeo(M, geo, mtx, color, uvf, keep) {
+    const P = geo.attributes.position, Nn = geo.attributes.normal, U = geo.attributes.uv, I = geo.index;
+    const nm = new THREE.Matrix3().getNormalMatrix(mtx), v = new THREE.Vector3(), base = M.n;
+    for (let i = 0; i < P.count; i++) {
+      v.fromBufferAttribute(P, i).applyMatrix4(mtx); M.pos.push(v.x, v.y, v.z);
+      v.fromBufferAttribute(Nn, i).applyMatrix3(nm).normalize(); M.nor.push(v.x, v.y, v.z);
+      let u = U ? U.getX(i) : 0, w = U ? U.getY(i) : 0;
+      if (uvf) [u, w] = uvf(i, u, w);
+      M.uv.push(u, w); M.col.push(color.r, color.g, color.b);
+    }
+    M.n += P.count;
+    const groups = geo.groups.length ? geo.groups : [{ start: 0, count: I ? I.count : P.count, materialIndex: 0 }];
+    for (const g of groups) { if (keep && !keep(g.materialIndex)) continue; for (let k = g.start; k < g.start + g.count; k++) M.idx.push(base + (I ? I.getX(k) : k)); }
+    geo.dispose();
+    return { M, start: base, count: P.count };
+  }
+  const mtxAt = (x, y, z, ry, sx, sy, sz) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry || 0, 0)), new THREE.Vector3(sx || 1, sy || 1, sz || 1));
+  // a building: walls (with or without windows) + a flat roof
+  function building(x0, y0, x1, y1, h, wallC, roofC, windows, y) {
+    const w = x1 - x0, d = y1 - y0, cx = (x0 + x1) / 2, cz = (y0 + y1) / 2, yb = y || 0;
+    const mtx = mtxAt(cx, yb + h / 2, cz);
+    const ry = Math.max(1, Math.round(h / 30));
+    const uvf = (i, u, v) => {
+      if (!windows) return [0.02, 0.02];
+      const f = (i / 4) | 0, width = f < 2 ? d : w;
+      return [u * Math.max(1, Math.round(width / 34)), v * ry];
+    };
+    const r1 = addGeo(windows ? Mw : Ms, new THREE.BoxGeometry(w, h, d), mtx, new THREE.Color(wallC), uvf, (g) => g !== 2 && g !== 3);
+    const r2 = addGeo(Ms, new THREE.BoxGeometry(w, h, d), mtx, new THREE.Color(roofC), null, (g) => g === 2);
+    const rec = { x0, y0, x1, y1, h: yb + h, ranges: [r1, r2], wallC, faded: false, ghost: null };
+    if (h > 20) blds.push(rec);
+    return rec;
+  }
+  function finishCity() {
+    const make = (M, mat) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(M.pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(M.nor, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(M.uv, 2));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(M.col, 3));
+      g.setIndex(M.idx); g.computeBoundingSphere();
+      M.orig = g.attributes.position.array.slice();
+      const m = new THREE.Mesh(g, mat); m.castShadow = m.receiveShadow = true; scene.add(m);
+      M.mesh = m; M.pos = M.nor = M.uv = M.col = M.idx = null;
+      return m;
+    };
+    const wm = new THREE.MeshLambertMaterial({ map: WIN_DAY, emissiveMap: WIN_NIGHT, emissive: new THREE.Color('#ffcf73'), emissiveIntensity: 0, vertexColors: true });
+    nightMats.push(wm);
+    meshW = make(Mw, wm);
+    meshS = make(Ms, new THREE.MeshLambertMaterial({ vertexColors: true }));
   }
   const blds = [];
-  // buildings between the camera and the player turn see-through
+  // buildings between the camera and the player turn see-through: the solid one is folded away
+  // and a glassy copy stands in its place
+  function setFaded(b, f) {
+    b.faded = f;
+    for (const r of b.ranges) {
+      const a = r.M.mesh.geometry.attributes.position, arr = a.array;
+      for (let i = r.start * 3; i < (r.start + r.count) * 3; i += 3) {
+        if (f) { arr[i] = (b.x0 + b.x1) / 2; arr[i + 1] = -500; arr[i + 2] = (b.y0 + b.y1) / 2; }
+        else { arr[i] = r.M.orig[i]; arr[i + 1] = r.M.orig[i + 1]; arr[i + 2] = r.M.orig[i + 2]; }
+      }
+      a.needsUpdate = true;
+    }
+    if (f && !b.ghost) {
+      b.ghost = new THREE.Mesh(new THREE.BoxGeometry(b.x1 - b.x0, b.h, b.y1 - b.y0), new THREE.MeshLambertMaterial({ color: b.wallC, transparent: true, opacity: 0.25, depthWrite: false }));
+      b.ghost.position.set((b.x0 + b.x1) / 2, b.h / 2, (b.y0 + b.y1) / 2); scene.add(b.ghost);
+    }
+    if (b.ghost) b.ghost.visible = f;
+  }
   function fadeBlockers() {
     const c = camera.position, hx = tx, hy = th + 14, hz = ty;
     const mx0 = Math.min(c.x, hx) - 30, mx1 = Math.max(c.x, hx) + 30, mz0 = Math.min(c.z, hz) - 30, mz1 = Math.max(c.z, hz) + 30;
     for (const b of blds) {
       let f = false;
       if (b.x1 > mx0 && b.x0 < mx1 && b.y1 > mz0 && b.y0 < mz1) {
-        const top = b.m.position.y + b.h / 2;
         for (let i = 1; i < 12 && !f; i++) {
           const k = i / 12, px = c.x + (hx - c.x) * k, py = c.y + (hy - c.y) * k, pz = c.z + (hz - c.z) * k;
-          if (py < top && px > b.x0 - 8 && px < b.x1 + 8 && pz > b.y0 - 8 && pz < b.y1 + 8) f = true;
+          if (py < b.h && px > b.x0 - 8 && px < b.x1 + 8 && pz > b.y0 - 8 && pz < b.y1 + 8) f = true;
         }
       }
-      if (f !== b.faded) {
-        b.faded = f;
-        for (const m of b.mats) { m.transparent = f; m.opacity = f ? 0.28 : 1; m.depthWrite = !f; m.needsUpdate = true; }
-      }
+      if (f !== b.faded) setFaded(b, f);
     }
   }
   function buildCity() {
     WIN_DAY = windowTex(false); WIN_NIGHT = windowTex(true);
-    const bottom = new THREE.MeshLambertMaterial({ color: '#333' });
     for (const lot of LC.lots) for (const b of lot.buildings) {
       const w = b.x1 - b.x0, d = b.y1 - b.y0;
       if (b.house) {
         const h = 30; b.h3 = h + 22;
-        const wall = sideMat('#eadfca', Math.max(w, d), h, false, true);
-        box(b.x0, b.y0, b.x1, b.y1, h, [wall, wall, new THREE.MeshLambertMaterial({ color: b.roof }), bottom, wall, wall]);
-        const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.hypot(w, d) / 2 * 1.02, 22, 4, 1), new THREE.MeshLambertMaterial({ color: b.roof }));
-        roof.rotation.y = Math.PI / 4; roof.scale.set(w / Math.hypot(w, d) * 1.41, 1, d / Math.hypot(w, d) * 1.41);
-        roof.position.set((b.x0 + b.x1) / 2, h + 11, (b.y0 + b.y1) / 2); roof.castShadow = true; scene.add(roof);
+        const rec = building(b.x0, b.y0, b.x1, b.y1, h, '#eadfca', b.roof, true);
+        const hd = Math.hypot(w, d);
+        rec.ranges.push(addGeo(Ms, new THREE.ConeGeometry(hd / 2 * 1.02, 22, 4, 1), mtxAt((b.x0 + b.x1) / 2, h + 11, (b.y0 + b.y1) / 2, Math.PI / 4, w / hd * 1.41, 1, d / hd * 1.41), new THREE.Color(b.roof)));
+        rec.h = h + 22;
         continue;
       }
       let h = 48, wallC = shade(b.roof, 0.25);
@@ -148,26 +196,19 @@
       else if (b.big) { h = 85; wallC = new THREE.Color('#e5e7eb'); }
       else if (b.shop) h = 44;
       b.h3 = h;
-      const side = sideMat(wallC, Math.max(w, d), h, false, true);
-      box(b.x0, b.y0, b.x1, b.y1, h, [side, side, new THREE.MeshLambertMaterial({ color: b.roof }), bottom, side, side]);
+      const rec = building(b.x0, b.y0, b.x1, b.y1, h, wallC, b.roof, true);
       if (b.tower) { // things on the roof
         const r = LC.rng(b.seed | 0);
         for (let i = 0; i < 3; i++) {
           const ax = b.x0 + 20 + r() * (w - 60), ay = b.y0 + 20 + r() * (d - 60);
-          box(ax, ay, ax + 26, ay + 20, 12, new THREE.MeshLambertMaterial({ color: '#cbd5e1' })).position.y = h + 6;
+          rec.ranges.push(addGeo(Ms, new THREE.BoxGeometry(26, 12, 20), mtxAt(ax + 13, h + 6, ay + 10), new THREE.Color('#cbd5e1')));
         }
       }
-      if (b.shop) { // shop sign over the door
-        const sign = new THREE.Mesh(new THREE.BoxGeometry(w * 0.7, 8, 3), new THREE.MeshLambertMaterial({ color: b.roof, emissive: new THREE.Color(b.roof), emissiveIntensity: 0.2 }));
-        sign.position.set((b.x0 + b.x1) / 2, h - 10, b.y1 + 2); scene.add(sign);
-      }
+      if (b.shop) rec.ranges.push(addGeo(Ms, new THREE.BoxGeometry(w * 0.7, 8, 3), mtxAt((b.x0 + b.x1) / 2, h - 10, b.y1 + 2), new THREE.Color(b.roof)));
     }
-    for (const b of LC.EXTRA_BUILDINGS || []) {
-      const w = b.x1 - b.x0, d = b.y1 - b.y0;
-      const side = sideMat(b.wall || shade(b.roof, 0.2), Math.max(w, d), b.h, b.glass, !b.hangar);
-      box(b.x0, b.y0, b.x1, b.y1, b.h, [side, side, new THREE.MeshLambertMaterial({ color: b.roof }), bottom, side, side]);
-    }
-    for (const wl of LC.WALLS || []) box(wl.x0, wl.y0, wl.x1, wl.y1, 26, new THREE.MeshLambertMaterial({ color: wl.c || '#57534e' }));
+    for (const b of LC.EXTRA_BUILDINGS || []) building(b.x0, b.y0, b.x1, b.y1, b.h, b.glass ? '#9cc3dd' : b.wall || shade(b.roof, 0.2), b.roof, !b.hangar);
+    for (const wl of LC.WALLS || []) building(wl.x0, wl.y0, wl.x1, wl.y1, 26, wl.c || '#57534e', wl.c || '#57534e', false);
+    finishCity();
     // trees
     const trees = LC.trees || [];
     if (trees.length) {
@@ -254,6 +295,8 @@
     u.cloth.visible = (s.head === 3 || s.head === 4 || s.head === 5) && !army && !police;
     u.cloth.material.color.set(s.head === 4 ? '#e11d48' : s.head === 5 ? s.hair : '#ffffff');
     u.band.visible = (s.head === 3 || s.head === 4) && !army && !police;
+    if (Math.abs(e.x - tx) + Math.abs(e.y - ty) > 380) { u.top.visible = u.cap.visible = u.cloth.visible = u.band.visible = false; u.armL.visible = u.armR.visible = false; }
+    else u.armL.visible = u.armR.visible = true;
     const sw = Math.sin(e.walk || 0) * 0.6;
     u.legL.rotation.z = sw; u.legR.rotation.z = -sw; u.armL.rotation.z = -sw * 0.8; u.armR.rotation.z = sw * 0.8;
     g.position.set(e.x, 0, e.y); g.rotation.set(0, -e.a, 0);
@@ -278,7 +321,7 @@
   }
   function wheels(g, L, W, xs, r) {
     const geo = new THREE.CylinderGeometry(r, r, 3.4, 10), mat = lam('#111111');
-    for (const x of xs) for (const z of [-W / 2, W / 2]) { const w = mesh(geo, mat, x, r, z); w.rotation.x = Math.PI / 2; g.add(w); }
+    for (const x of xs) for (const z of [-W / 2, W / 2]) { const w = mesh(geo, mat, x, r, z); w.rotation.x = Math.PI / 2; w.userData.small = true; g.add(w); }
   }
   function makeModel(kind, type) {
     const d = LC.VEH[type] || LC.VEH.car_city, L = d.L, W = d.Wd, fam = family(type);
@@ -306,7 +349,7 @@
       if (d.taxi) g.add(mesh(BOX(5, 3, 9), lam('#fde047', { emissive: new THREE.Color('#fde047'), emissiveIntensity: 0.3 }), -L * 0.08, 4 + H + 9.5, 0));
       // head and tail lights
       const hl = lam('#fef9c3', { emissive: new THREE.Color('#fff3b0'), emissiveIntensity: 0.2 }), tl = lam('#7f1d1d', { emissive: new THREE.Color('#ef4444'), emissiveIntensity: 0.2 });
-      for (const z of [-W / 2 + 3, W / 2 - 3]) { g.add(mesh(BOX(1, 2.5, 4), hl, L / 2 + 0.3, 4 + H * 0.6, z)); g.add(mesh(BOX(1, 2.5, 4), tl, -L / 2 - 0.3, 4 + H * 0.6, z)); }
+      for (const z of [-W / 2 + 3, W / 2 - 3]) for (const m of [mesh(BOX(1, 2.5, 4), hl, L / 2 + 0.3, 4 + H * 0.6, z), mesh(BOX(1, 2.5, 4), tl, -L / 2 - 0.3, 4 + H * 0.6, z)]) { m.userData.small = true; g.add(m); }
       u.hl = hl; u.tl = tl;
     } else if (fam === 'tank') {
       g.add(mesh(BOX(L, 9, 10), dark, 0, 4.5, -W / 2 + 5), mesh(BOX(L, 9, 10), dark, 0, 4.5, W / 2 - 5));
@@ -350,6 +393,7 @@
     } else if (fam === 'boat') {
       g.add(mesh(BOX(L, 8, W), body, 0, 2, 0), mesh(BOX(L * 0.3, 8, W * 0.6), dark, -L * 0.1, 9, 0));
     }
+    u.smalls = g.children.filter((m) => m.userData.small); u.lod = true;
     g.userData = u;
     return g;
   }
@@ -358,6 +402,8 @@
     u.body.color.set((o && o.color) || d.color);
     if (o && o.enemy) u.body.color.set(type === 'tank' ? '#5b1a1a' : '#4a1d1d');
     const fam = u.fam;
+    const lod = Math.abs(x - tx) + Math.abs(y - ty) < 420;
+    if (lod !== u.lod) { u.lod = lod; for (const m of u.smalls) m.visible = lod; }
     let y3 = 0;
     if (fam === 'heli' || fam === 'drone') y3 = 6 + alt * 170;
     else if (fam === 'jet') y3 = 3 + alt * 230;
@@ -417,7 +463,7 @@
       camera.fov = kind === 'walk' ? 60 : 64; camera.updateProjectionMatrix();
       camera.position.set(tx - fx * back, th + up, ty - fy * back);
       camera.lookAt(tx + fx * 90, th + 14, ty + fy * 90);
-      scene.fog.near = 700; scene.fog.far = 2300;
+      scene.fog.near = 600; scene.fog.far = 1900; if (camera.far !== 2100) { camera.far = 2100; camera.updateProjectionMatrix(); }
     } else {
       th = 0;
       dist = (flying ? 900 : 560) / Math.max(0.45, zk);
@@ -426,11 +472,11 @@
       if (camera.fov !== 45) { camera.fov = 45; camera.updateProjectionMatrix(); }
       camera.position.set(tx, Math.sin(pitch) * dist, ty + Math.cos(pitch) * dist);
       camera.lookAt(tx, 0, ty - 40);
-      scene.fog.near = 1500; scene.fog.far = 3200;
+      scene.fog.near = 1500; scene.fog.far = 3200; if (camera.far !== 6000) { camera.far = 6000; camera.updateProjectionMatrix(); }
     }
     camera.updateMatrixWorld();
     // floor layer around the target, pushed ahead in the looking direction
-    const ahead = tp ? 620 : 0;
+    const ahead = tp ? 430 : 0;
     ox = Math.round(tx + fx * ahead - OVW / 2); oy = Math.round(ty + fy * ahead - OVW / 2 + (tp ? 0 : -OVW * 0.12));
     overlay.position.set(ox + OVW / 2, 0.8, oy + OVW / 2);
     ovCtx.setTransform(1, 0, 0, 1, 0, 0); ovCtx.clearRect(0, 0, OV, OV);
@@ -512,7 +558,7 @@
     else fxLight.intensity = 0;
     // smoke: rises and grows; jet show trails stay up in the sky
     let n = 0;
-    if (A && A.smoke) for (let i = A.smoke.length - 1; i >= 0 && n < 140; i--) {
+    if (A && A.smoke) for (let i = A.smoke.length - 1; i >= 0 && n < (R3.lite ? 40 : 140); i--) {
       const p = A.smoke[i]; if (!near(p.x, p.y, R)) continue;
       const k = p.t / p.life, show = p.c.indexOf('60,60,60') < 0;
       const h = show ? 235 : 10 + p.r * 0.5 + p.t * 34;
@@ -561,9 +607,22 @@
       const k = p.t / p.life;
       puff(take('fxsmoke', spriteOf(false)), p.x + k * 10, p.h + p.t * p.up, p.y, p.r * (1.4 + k * 2.2), p.c, 0.55 * (1 - k));
     }
-    if (puffs.length > 220) puffs.splice(0, puffs.length - 220);
+    const pmax = R3.lite ? 60 : 220; if (puffs.length > pmax) puffs.splice(0, puffs.length - pmax);
   }
-  let lastEnd = performance.now();
+  let lastEnd = performance.now(), glowImg = null;
+  // keep the game smooth: lower the picture sharpness when the phone is slow, raise it when there is room
+  function tune(now, ms) {
+    ema = ema * 0.92 + Math.min(ms, 100) * 0.08;
+    if (now - lastTune < 1500) return;
+    lastTune = now;
+    let np = pr;
+    if (ema > 26) np = Math.max(PR_MIN, pr - 0.15);
+    else if (ema < 17 && pr < PR_MAX) np = Math.min(PR_MAX, pr + 0.1);
+    if (R3.lite) np = Math.min(np, 0.75);
+    if (Math.abs(np - pr) > 0.01) { pr = np; renderer.setPixelRatio(pr); renderer.setSize(window.innerWidth, window.innerHeight, false); }
+    slowFor = ema > 34 && pr <= PR_MIN + 0.01 ? slowFor + 1.5 : 0;
+    if (slowFor >= 12) R3.slow = true;   // still slow at the lowest sharpness: the game suggests the flat view
+  }
 
   R3.end = function (shadows) {
     catchOff();
@@ -575,27 +634,26 @@
       c.fillStyle = 'rgba(0,0,0,0.25)'; c.beginPath(); c.ellipse(e.x + e.alt * 60, e.y + e.alt * 60, 26, 18, 0, 0, 7); c.fill();
     }
     if (dark > 0.05) {
+      if (!glowImg) { glowImg = document.createElement('canvas'); glowImg.width = glowImg.height = 64; const g = glowImg.getContext('2d'), gr = g.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, 'rgba(255,225,160,1)'); gr.addColorStop(1, 'rgba(255,225,160,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); }
       c.globalCompositeOperation = 'lighter';
       const k = Math.min(1, dark / 0.62);
-      for (const l of LC.lamps) if (R3.vis(l.x, l.y, 100)) {
-        const g = c.createRadialGradient(l.x, l.y, 4, l.x, l.y, 90);
-        g.addColorStop(0, 'rgba(255,214,140,' + (0.32 * k).toFixed(3) + ')'); g.addColorStop(1, 'rgba(255,214,140,0)');
-        c.fillStyle = g; c.beginPath(); c.arc(l.x, l.y, 90, 0, 7); c.fill();
-      }
-      for (const e of ents) if (e.k === 'v' && e.alt < 0.05) {
+      c.globalAlpha = 0.32 * k;
+      for (const l of LC.lamps) if (near(l.x, l.y, 650) && R3.vis(l.x, l.y, 100)) c.drawImage(glowImg, l.x - 90, l.y - 90, 180, 180);
+      c.globalAlpha = 0.35 * k;
+      for (const e of ents) if (e.k === 'v' && e.alt < 0.05 && near(e.x, e.y, 650)) {
         const d = LC.VEH[e.type]; if (!d || d.mil === 'boat') continue;
         const hx = e.x + Math.cos(e.a) * (d.L / 2 + 50), hy = e.y + Math.sin(e.a) * (d.L / 2 + 50);
-        const g = c.createRadialGradient(hx, hy, 4, hx, hy, 60);
-        g.addColorStop(0, 'rgba(255,240,190,' + (0.35 * k).toFixed(3) + ')'); g.addColorStop(1, 'rgba(255,240,190,0)');
-        c.fillStyle = g; c.beginPath(); c.arc(hx, hy, 60, 0, 7); c.fill();
+        c.drawImage(glowImg, hx - 60, hy - 60, 120, 120);
       }
-      c.globalCompositeOperation = 'source-over';
+      c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
     }
-    ovTex.needsUpdate = true;
+    // send the floor layer to the graphics chip every other frame (it is the slowest step)
+    if ((++frameN & 1) === 0 || frameN < 4) ovTex.needsUpdate = true;
     // models
     for (const p of pools.values()) p.used = 0;
-    const nowE = performance.now(); drawFx(Math.min(0.1, (nowE - lastEnd) / 1000)); lastEnd = nowE;
+    const nowE = performance.now(); tune(nowE, nowE - lastEnd); drawFx(Math.min(0.1, (nowE - lastEnd) / 1000)); lastEnd = nowE;
     for (const e of ents) {
+      if (tp && !(e.k === 'v' && e.alt > 0.05) && !near(e.x, e.y, R3.lite ? 550 : 800)) continue; // far ones are too small to see
       if (e.k === 'p') setPerson(take('p', makePerson), e);
       else setVeh(take('v:' + e.type, () => makeModel('veh', e.type)), e.x, e.y, e.a, e.type, e.o, e.alt);
     }
