@@ -143,6 +143,8 @@
   };
   let wxKey = null;
   function weather() {
+    const o = city && city.over && city.over.admin_wx;
+    if (o && WX[o.k] && sec() < o.until) return Object.assign({ k: o.k, admin: true }, WX[o.k]);
     const r = LC.rng(Math.floor(sec() / 1200) * 31 + 7); r();
     const x = r(), k = x < 0.55 ? 'clear' : x < 0.75 ? 'rain' : x < 0.85 ? 'fog' : x < 0.95 ? 'dust' : 'storm';
     return Object.assign({ k }, WX[k]);
@@ -192,6 +194,20 @@
     let d = null;
     if (r() < 0.7) {
       const roll = r(), kind = roll < 0.5 ? 'fire' : roll < 0.85 ? 'crash' : 'quake';
+      d = buildDis(r, slot, kind, slot * 600 + 45, slot * 600 + 405, 's' + slot);
+    }
+    disCache.set(slot, d);
+    return d;
+  }
+  // an emergency the admin started: same shape, its own seed and times
+  function adminDis() {
+    const o = city && city.over && city.over.admin_dis, t = sec();
+    if (!o || !DIS[o.kind] || t < o.t0 || t >= o.t1) return null;
+    const key = 'a' + o.seed + o.kind;
+    if (!disCache.has(key)) disCache.set(key, buildDis(LC.rng(o.seed), Math.floor(o.t0 / 600), o.kind, o.t0, o.t1, key));
+    return disCache.get(key);
+  }
+  function buildDis(r, slot, kind, t0, t1, id) {
       const sites = [];
       for (let k = 0; k < (kind === 'quake' ? 3 : 1); k++) {
         if (kind === 'crash') { const p = isect(1 + ((r() * 9) | 0), 1 + ((r() * 9) | 0)); sites.push({ x: p.x, y: p.y }); }
@@ -203,12 +219,11 @@
           sites.push({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, b, door: hd ? { x: hd.x, y: hd.y } : { x: (b.x0 + b.x1) / 2, y: b.y1 + 22 } });
         }
       }
-      d = { slot, kind, t0: slot * 600 + 45, t1: slot * 600 + 405, sites };
-    }
-    disCache.set(slot, d);
-    return d;
+      return { id, slot, kind, t0, t1, sites };
   }
   function activeDis() {
+    const ad = adminDis();
+    if (ad) return ad;
     const s = Math.floor(sec() / 600), d = disaster(s), t = sec();
     return d && t >= d.t0 && t < d.t1 ? d : null;
   }
@@ -217,8 +232,8 @@
   let disSeen = null;
   const claimed = new Set();
   function disNotify(d) {
-    if (!d || disSeen === d.slot) return;
-    disSeen = d.slot;
+    if (!d || disSeen === d.id) return;
+    disSeen = d.id;
     const m = me(), info = DIS[d.kind], p = spotOf(d.sites[0]);
     A.addChat(null, info.em + ' ' + info.name + ' في المدينة!', true);
     if (d.kind === 'quake') { A.shake(3); A.sfx.boom(0.5); }
@@ -920,7 +935,8 @@
       turf: { 4: 1 }, market: { at: Date.now() / 1000, p: p0, h }, feed: [{ em: '🗳️', txt: 'بدأت انتخابات رئيس البلدية!', at: Date.now() / 1000 - 300 }], heist: null, races: {}, gid: 2 };
     return db.city;
   };
-  const feedAdd = (c, em, txt) => c.feed.unshift({ em, txt, at: Date.now() / 1000 });
+  let feedId = 100;
+  const feedAdd = (c, em, txt) => c.feed.unshift({ id: feedId++, em, txt, at: Date.now() / 1000 });
   LC.mockProf = function (db) {
     const p = db.me, c = db.city;
     return { gang: p.gang || null, gang_invite: null, spouse: p.spouse || null, proposal: null, stocks: p.stocks || {}, mods: p.mods || {}, home: p.home || null, mayor: !!(c && c.gov.mayor === p.id) };
@@ -932,7 +948,7 @@
         props: Object.entries(c.props).map(([id, x]) => ({ id, o: x.o, on: x.on, l: x.l, r: x.r, due: x.o === p.id ? rateOf(id, x.l, x.r) * 2 : null })),
         gangs: Object.values(c.gangs).map((g) => Object.assign({}, g, { zones: Object.values(c.turf).filter((z) => z === g.id).length })),
         turf: Object.entries(c.turf).map(([z, g]) => ({ zone: +z, gang: g })), invite: null, market: c.market, feed: c.feed.slice(0, 30), heist: c.heist,
-        spouse_name: p.spouse ? 'ريم' : null, proposal_name: null };
+        spouse_name: p.spouse ? 'ريم' : null, proposal_name: null, over: c.over || {} };
     },
     rp_candidate(a, db, prof) { const c = mk(db); c.elect.cands.push({ id: db.me.id, name: db.me.name, slogan: a.p_slogan || 'صوتك أمانة', votes: 0 }); db.me.money -= 1000; feedAdd(c, '🗳️', db.me.name + ' ترشّح'); return LC.mockFns.rp_city(a, db); },
     rp_vote(a, db) { const c = mk(db); c.elect.my_vote = a.p_cand; c.elect.cands.find((x) => x.id === a.p_cand).votes++; return LC.mockFns.rp_city(a, db); },
@@ -984,6 +1000,36 @@
     rp_propose(a, db, prof) { return prof(); },
     rp_marry(a, db, prof) { return prof(); },
     rp_divorce(a, db, prof) { db.me.spouse = null; db.me.money -= 1000; return prof(); },
+    rp_admin_city(a, db, prof, fail) {
+      const c = mk(db), x = a.p_args || {}, t = Math.floor(Date.now() / 1000), base = { BNK: 120, DEF: 90, MED: 70, OIL: 60, FOOD: 40, TRN: 30 };
+      c.over = c.over || {};
+      const nm = (id) => ({ bot0: 'سلطان', bot1: 'نورة', bot4: 'خالد' }[id] || 'لاعب');
+      switch (a.p_action) {
+        case 'stats': return { players: 7, online: 3, today: 5, new_today: 1, banned: 1, money: 152000, richest: { name: 'سلطان', money: 48200 }, jailed: 0, wanted: 1,
+          props: Object.keys(c.props).length, gangs: Object.values(c.gangs).map((g) => ({ id: g.id, name: g.name, color: g.color, bank: g.bank, leader: nm(g.leader), members: g.members.length, zones: Object.values(c.turf).filter((z) => z === g.id).length })),
+          turf: Object.keys(c.turf).length, gov: Object.assign({}, c.gov, { mayor_name: c.gov.mayor ? (c.gov.mayor === db.me.id ? db.me.name : nm(c.gov.mayor)) : null }), elect: c.elect, heist: c.heist, market: c.market.p, over: c.over,
+          seats: [{ seat: 'police_chief', name: 'سلطان' }, { seat: 'hospital_director', name: null }, { seat: 'army_commander', name: null }], married: 1, feed: c.feed.slice(0, 15) };
+        case 'player': return { id: x.to, name: nm(x.to), money: 48200, job: 'police', jobs_done: 41, cars: ['sedan'], licenses: ['police'], stocks: { BNK: 5 }, home: null, banned: false, is_admin: false,
+          wanted: 0, jail: 0, created: 3 * 86400, seen_ago: 20, gang: null, spouse: null, seat: 'police_chief', mayor: c.gov.mayor === x.to, props: [{ id: 'b:1', l: 2, r: false }] };
+        case 'weather': if (x.k) c.over.admin_wx = { k: x.k, until: t + (x.min || 30) * 60 }; else delete c.over.admin_wx; break;
+        case 'disaster': if (x.kind) { c.over.admin_dis = { kind: x.kind, seed: (Math.random() * 1e6) | 0, t0: t + 3, t1: t + 363 }; feedAdd(c, DIS[x.kind].em, DIS[x.kind].name + ' في المدينة!'); } else delete c.over.admin_dis; break;
+        case 'mayor': c.gov.mayor = x.to || null; c.gov.term_end = x.to ? t + 7 * 86400 : null; c.elect = null; break;
+        case 'treasury': c.gov.treasury = x.amount; break;
+        case 'heist_reset': c.heist = null; break;
+        case 'gang_del': delete c.gangs[x.id]; for (const z in c.turf) if (c.turf[z] === x.id) delete c.turf[z]; break;
+        case 'gang_bank': c.gangs[x.id].bank = x.amount; break;
+        case 'turf_reset': c.turf = {}; break;
+        case 'market_reset': c.market.p = Object.assign({}, base); break;
+        case 'market_bump': c.market.p[x.sym] = +(c.market.p[x.sym] * (1 + x.pct / 100)).toFixed(2); break;
+        case 'feed_del': c.feed = c.feed.filter((f) => f.id !== x.id); break;
+        case 'feed_clear': c.feed = []; break;
+        case 'feed_post': feedAdd(c, x.em || '📰', x.txt); break;
+        case 'races_reset': c.races = {}; break;
+        case 'set_money': case 'set_job': case 'seat_clear': case 'divorce': case 'gang_kick': case 'props_clear': case 'stocks_clear': case 'reset_cd': case 'free_all': break;
+        default: fail('bad_item');
+      }
+      return { ok: true };
+    },
     rp_army_event(a, db) { const c = mk(db); feedAdd(c, a.p_kind === 'war' ? '🚨' : '🎖️', a.p_kind === 'war' ? 'هجوم على المدينة!' : 'الجيش صد الهجوم'); return { ok: true }; },
   };
 })();

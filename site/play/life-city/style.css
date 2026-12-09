@@ -154,3 +154,20 @@ body.driving #joyzone, body.driving #joy { display: none; }
 .npcchat .cm.sys { align-self: center; background: transparent; color: #94a3b8; font-size: 13px; }
 .rbtn.fire { background: rgba(185,28,28,0.85); border-color: #fca5a5; }
 .rbtn.fire:active, .rbtn.fire.on { background: rgba(250,204,21,0.8); }
+/* admin control room */
+.adm-tabs { display: flex; gap: 4px; position: sticky; top: -2px; z-index: 2; background: #0f172a; padding: 4px 0 8px; margin-bottom: 4px; }
+.adm-tabs button { flex: 1; background: #1e293b; color: #cbd5e1; border: 1px solid #334155; border-radius: 10px; padding: 6px 2px; font-size: 11px; font-weight: 700; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.adm-tabs button i { font-style: normal; font-size: 18px; }
+.adm-tabs button.on { background: #7c3aed; border-color: #a78bfa; color: #fff; }
+.adm-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 4px; }
+.adm-tile { background: linear-gradient(160deg, #1e293b, #172033); border: 1px solid #334155; border-radius: 12px; padding: 7px 4px; text-align: center; min-width: 0; }
+.adm-tile b { display: block; font-size: 13px; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adm-tile span { font-size: 10px; color: #94a3b8; }
+.adm-h { font-weight: 800; font-size: 14px; color: #e2e8f0; margin: 14px 0 6px; padding-bottom: 4px; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.adm-h small { font-size: 11px; color: #94a3b8; font-weight: 600; }
+.adm-row { display: flex; align-items: center; gap: 6px; background: #1e293b; border-radius: 12px; padding: 6px 8px; }
+.adm-row b { width: 46px; } .adm-row span { flex: 1; direction: ltr; text-align: center; color: #4ade80; font-weight: 800; }
+.adm-row .btn { padding: 6px 9px; font-size: 13px; }
+.adm-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+.adm-wrap .btn { flex: 1 1 30%; padding: 9px 4px; }
+.adm-body > .btn.big, .adm-info + .adm-h { margin-top: 8px; }

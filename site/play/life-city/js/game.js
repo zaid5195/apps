@@ -1354,6 +1354,13 @@
     if (!sheet) nodes.push(el('button', { class: 'btn', onclick: () => { waypoint = { x: LC.placeById.army.x, y: LC.placeById.army.y, label: 'قيادة الجيش' }; closePhone(); toast('📍 الطريق للقاعدة العسكرية'); } }, '📍 دلّني على القاعدة'));
     return nodes;
   }
+  function startWarNow() {
+    const t0 = Date.now(), seed = (t0 % 100000) | 0, until = t0 + 6 * 60000;
+    LC.Army.startWar(seed, t0, until); net.send('e', { k: 'war', seed, t0, until, by: me.name }); net.rpc('rp_army_event', { p_kind: 'war' }).then(() => LC.City.load(true)).catch(() => {});
+    addChat(null, '🚨 هجوم على المدينة! الجيش يتصدى', true); toast('🚨 بدأ الهجوم! خذ دبابة أو طيارة ودافع', 'bad', 5000); sfx.bad();
+  }
+  function stopWarNow() { LC.Army.endWar(); net.send('e', { k: 'war_end', by: me.name }); toast('🏳️ أوقفت الحرب'); }
+  function startAirshowNow() { const t0 = Date.now(); LC.Army.startAirshow(t0); net.send('e', { k: 'airshow', t0 }); net.rpc('rp_army_event', { p_kind: 'show' }).catch(() => {}); toast('✈️ بدأ العرض الجوي', 'good'); }
   function commanderNodes() {
     const close = () => { closeSheet(); closePhone(); };
     const ord = el('input', { class: 'field', maxlength: '100', placeholder: 'أمر لكل الجنود…' });
@@ -1363,14 +1370,10 @@
       el('div', { class: 'note' }, 'أنت القائد ⭐: توظف وتطرد وترقّي الجنود، وتعلن الحرب والعروض الجوية.'),
       ord, el('button', { class: 'btn blue', onclick: () => { const t = ord.value.trim(); if (!t) return; net.send('e', { k: 'dept', job: 'army', by: '⭐ القائد ' + me.name, msg: t }); ord.value = ''; toast('📢 وصل الأمر للجنود', 'good'); } }, '📢 أرسل أمر للجيش'),
       pub, el('button', { class: 'btn blue', onclick: () => { const t = pub.value.trim(); if (!t) return; net.send('e', { k: 'dept', job: 'all', by: '⭐ قائد الجيش', msg: t }); addChat(null, '⭐ بيان الجيش: ' + t, true); pub.value = ''; toast('📢 انرسل البيان', 'good'); } }, '📢 بيان للمدينة'),
-      w ? el('button', { class: 'btn big', onclick: () => { LC.Army.endWar(); net.send('e', { k: 'war_end', by: me.name }); toast('🏳️ أوقفت الحرب'); close(); } }, '🏳️ أوقف الحرب')
-        : el('button', { class: 'btn big red', onclick: () => {
-          const t0 = Date.now(), seed = (t0 % 100000) | 0, until = t0 + 6 * 60000;
-          LC.Army.startWar(seed, t0, until); net.send('e', { k: 'war', seed, t0, until, by: me.name }); net.rpc('rp_army_event', { p_kind: 'war' }).then(() => LC.City.load(true)).catch(() => {});
-          addChat(null, '🚨 هجوم على المدينة! الجيش يتصدى', true); toast('🚨 بدأ الهجوم! خذ دبابة أو طيارة ودافع', 'bad', 5000); sfx.bad(); close();
-        } }, '🚨 هجوم على المدينة (حرب 6 دقايق)'),
+      w ? el('button', { class: 'btn big', onclick: () => { stopWarNow(); close(); } }, '🏳️ أوقف الحرب')
+        : el('button', { class: 'btn big red', onclick: () => { startWarNow(); close(); } }, '🚨 هجوم على المدينة (حرب 6 دقايق)'),
       el('div', { class: 'row2' },
-        el('button', { class: 'btn', onclick: () => { const t0 = Date.now(); LC.Army.startAirshow(t0); net.send('e', { k: 'airshow', t0 }); net.rpc('rp_army_event', { p_kind: 'show' }).catch(() => {}); toast('✈️ بدأ العرض الجوي', 'good'); close(); } }, '✈️ عرض جوي'),
+        el('button', { class: 'btn', onclick: () => { startAirshowNow(); close(); } }, '✈️ عرض جوي'),
         el('button', { class: 'btn', onclick: () => { const f = focus(); net.send('e', { k: 'rally', x: Math.round(f.x), y: Math.round(f.y), by: me.name }); toast('📍 استدعيت الجنود لمكانك', 'good'); close(); } }, '📍 استدعِ الجنود')),
     ];
     const list = el('div', { class: 'list' });
@@ -1522,39 +1525,233 @@
   async function adminCall(fn, args, ok) {
     try { await net.rpc(fn, args); toast(ok || '✅ تم', 'good'); return true; } catch (e) { fail(e); return false; }
   }
+  // ---------------- admin control room (tabs: home, players, city, economy, events) ----------------
+  let admTab = 'home', admStats = null, admAll = null;
+  async function adminGet(action, args) {
+    try { return await net.rpc('rp_admin_city', { p_action: action, p_args: args || {} }); } catch (e) { fail(e); return null; }
+  }
+  async function adminDo(action, args, ok, cityMsg) {
+    try { await net.rpc('rp_admin_city', { p_action: action, p_args: args || {} }); } catch (e) { fail(e); return false; }
+    toast(ok || '✅ تم', 'good');
+    net.send('e', cityMsg ? { k: 'city', msg: cityMsg } : { k: 'city' });
+    LC.City.load(true);
+    return true;
+  }
+  const admRefresh = () => phoneShow('🛡️ لوحة الأدمن', adminHomeNodes, false);
+  const admAfter = async (p) => { if (await p) { admStats = await adminGet('stats') || admStats; admRefresh(); } };
+  const askNum = (q, def) => {
+    const v = prompt(q, def != null ? String(def) : '');
+    if (v == null || v.trim() === '') return null;
+    const n = Math.round(Number(String(v).replace(/[^\d.-]/g, '')));
+    if (!Number.isFinite(n)) { toast('رقم غير صحيح', 'bad'); return null; }
+    return n;
+  };
+  const admH = (t, sub) => el('div', { class: 'adm-h' }, t, sub ? el('small', null, sub) : null);
+  const tile = (em, v, label) => el('div', { class: 'adm-tile' }, el('b', null, em + ' ' + v), el('span', null, label));
+  const abtn = (txt, cls, fn) => el('button', { class: 'btn ' + (cls || ''), onclick: fn }, txt);
+  const ASEATS = { police_chief: ['👮', 'رئيس مركز الشرطة'], hospital_director: ['🏥', 'مدير المستشفى'], army_commander: ['⭐', 'قائد الجيش'] };
+  const WXN = { clear: '☀️ صحو', rain: '🌧️ مطر', fog: '🌫️ ضباب', dust: '🌪️ غبار', storm: '⛈️ عاصفة' };
+  const DISN = { fire: '🔥 حريق', crash: '💥 حادث', quake: '🌋 زلزال' };
+  const ago = (s) => (s < 120 ? 'الحين' : s < 7200 ? 'قبل ' + Math.round(s / 60) + ' دقيقة' : s < 172800 ? 'قبل ' + Math.round(s / 3600) + ' ساعة' : 'قبل ' + Math.round(s / 86400) + ' يوم');
+
   function adminHomeNodes() {
+    const TABS = [['home', '🏠', 'الرئيسية'], ['players', '👥', 'اللاعبين'], ['city', '🏛️', 'المدينة'], ['eco', '💹', 'الاقتصاد'], ['events', '🌩️', 'الأحداث']];
+    const tabs = el('div', { class: 'adm-tabs' }, ...TABS.map(([k, em, t]) => el('button', { class: admTab === k ? 'on' : '', onclick: () => { admTab = k; admRefresh(); $('phone-body').scrollTop = 0; } }, el('i', null, em), t)));
+    const body = el('div', { class: 'adm-body' });
+    const draw = () => { body.innerHTML = ''; for (const n of admTabNodes(admStats || {})) if (n) body.append(n); };
+    if (admStats || admTab === 'players' || admTab === 'events') draw(); else body.append(el('div', { class: 'note' }, '⏳ جاري التحميل…'));
+    const tab = admTab;
+    adminGet('stats').then((s) => { if (!s) return; const first = !admStats; admStats = s; if (body.isConnected && admTab === tab && (first || tab === 'home')) draw(); });
+    return [tabs, body];
+  }
+  function admTabNodes(s) {
+    if (admTab === 'players') return admPlayersTab();
+    if (admTab === 'city') return admCityTab(s);
+    if (admTab === 'eco') return admEcoTab(s);
+    if (admTab === 'events') return admEventsTab(s);
+    return admHomeTab(s);
+  }
+
+  function admHomeTab(s) {
+    const g = s.gov || {}, online = [...remotes.values()].filter((r) => r.name && r.name !== '…').length + 1;
     const inp = el('input', { class: 'field', maxlength: '160', placeholder: 'اكتب إعلان يوصل لكل اللاعبين…' });
-    const dbl = (mn) => el('button', { class: 'btn ' + (mn ? 'green' : 'red'), onclick: async () => {
-      if (await adminCall('rp_admin_double', { p_minutes: mn }, mn ? '💰 شغّلت الراتب المضاعف ' + mn + ' دقيقة' : 'وقفت المضاعف')) { net.send('e', { k: 'news' }); await checkNews(true); phoneShow('🛡️ لوحة الأدمن', adminHomeNodes, false); }
-    } }, mn ? mn + ' د' : 'إيقاف');
-    const list = el('div', { class: 'list' });
-    const others = [...remotes.values()].filter((r) => r.name && r.name !== '…');
-    if (!others.length) list.append(el('div', { class: 'note' }, 'ما فيه لاعبين متصلين غيرك الحين.'));
-    for (const r of others) list.append(item({ em: (JOBS[r.job] || JOBS.none).emoji, title: r.name + (r.wanted ? ' ' + stars(r.wanted) : ''), sub: (JOBS[r.job] || JOBS.none).name + (r.jail ? ' · 🔒' : ''), onClick: () => phoneShow('🛡️ ' + r.name, () => adminPlayerNodes(r)) }));
+    const dbl = (mn) => abtn(mn ? mn + ' د' : 'إيقاف', mn ? 'green' : 'red', async () => {
+      if (await adminCall('rp_admin_double', { p_minutes: mn }, mn ? '💰 شغّلت الراتب المضاعف ' + mn + ' دقيقة' : 'وقفت المضاعف')) { net.send('e', { k: 'news' }); await checkNews(true); admRefresh(); }
+    });
     return [
-      el('div', { class: 'note', style: 'font-weight:700' }, '📢 إعلان للمدينة'), inp,
-      el('button', { class: 'btn big blue', onclick: async () => {
+      el('div', { class: 'adm-grid' },
+        tile('🟢', s.online != null ? Math.max(s.online, online) : online, 'متصل الحين'),
+        tile('👥', s.players != null ? s.players : '…', 'كل الحسابات'),
+        tile('📅', s.today != null ? s.today : '…', 'لعبوا اليوم'),
+        tile('🆕', s.new_today != null ? s.new_today : '…', 'جدد اليوم'),
+        tile('💰', s.money != null ? money(s.money) : '…', 'فلوس اللاعبين'),
+        tile('🏦', money(g.treasury || 0), 'خزينة البلدية'),
+        tile('🏛️', g.mayor_name || '—', 'رئيس البلدية'),
+        tile('🏴', s.gangs ? s.gangs.length : '…', 'عصابات'),
+        tile('🏘️', s.props != null ? s.props : '…', 'أملاك مملوكة'),
+        tile('⭐', (s.wanted || 0) + ' / 🔒 ' + (s.jailed || 0), 'مطلوبين / مساجين'),
+        tile('💍', s.married != null ? s.married : '…', 'متزوجين'),
+        tile('⛔', s.banned != null ? s.banned : '…', 'محظورين')),
+      s.richest ? el('div', { class: 'note' }, '👑 أغنى لاعب: ' + s.richest.name + ' (' + money(s.richest.money) + ')') : null,
+      admH('📢 إعلان للمدينة'), inp,
+      abtn('📢 أرسل الإعلان', 'big blue', async () => {
         const t = inp.value.trim();
         if (!t) return toast('اكتب الإعلان أول', 'bad');
         if (await adminCall('rp_admin_announce', { p_text: t }, '📢 انرسل الإعلان')) { inp.value = ''; net.send('e', { k: 'news' }); checkNews(true); }
-      } }, '📢 أرسل الإعلان'),
-      el('div', { class: 'note', style: 'font-weight:700;margin-top:10px' }, '💰 راتب مضاعف: كل المهمات ×2' + (doubleUntil > Date.now() ? ' — ✅ شغّال (' + Math.ceil((doubleUntil - Date.now()) / 60000) + ' د)' : '')),
+      }),
+      admH('💰 راتب مضاعف', doubleUntil > Date.now() ? '✅ شغّال (' + Math.ceil((doubleUntil - Date.now()) / 60000) + ' د)' : 'كل المهمات ×2'),
       el('div', { class: 'row2' }, dbl(10), dbl(30), dbl(60), dbl(0)),
-      el('div', { class: 'note', style: 'font-weight:700;margin-top:10px' }, '👥 المتصلين الحين (' + others.length + ')'), list,
-      el('button', { class: 'btn big', style: 'margin-top:8px', onclick: adminAll }, '📋 كل الحسابات (والمحظورين)'),
-      ...LC.City.adminNodes(),
+      admH('⚡ أوامر سريعة'),
+      el('div', { class: 'row2' },
+        abtn('🔓 أفرج عن الكل', '', () => confirm('تمسح النجوم وتطلّع كل المساجين؟') && admAfter(adminDo('free_all', {}, '🔓 أفرجت عن الكل وانمسحت النجوم'))),
+        abtn('🔄 تحديث', '', async () => { admStats = await adminGet('stats') || admStats; admRefresh(); })),
     ];
   }
+
+  // pick a player: the online ones first, then every account
+  async function admPick(title, cb) {
+    const list = el('div', { class: 'list' });
+    const seen = new Set();
+    const add = (id, name, sub, em) => { if (seen.has(id)) return; seen.add(id); list.append(item({ em, title: name, sub, onClick: () => { phoneBack(); cb({ id, name }); } })); };
+    add(me.id, me.name + ' (أنت)', 'متصل', '🛡️');
+    for (const r of remotes.values()) if (r.name && r.name !== '…') add(r.id, r.name, '🟢 متصل', (JOBS[r.job] || JOBS.none).emoji);
+    phoneShow(title, [list]);
+    try { const rows = admAll = await net.rpc('rp_admin_players'); for (const p of rows) if (!p.banned) add(p.id, p.name, '⚫ ' + ago(p.seen_ago), (JOBS[p.job] || JOBS.none).emoji); } catch (e) { /* online list is enough */ }
+  }
+
+  function admPlayersTab() {
+    const q = el('input', { class: 'field', placeholder: '🔍 ابحث باسم اللاعب…' });
+    const onl = el('div', { class: 'list' }), all = el('div', { class: 'list' });
+    const others = [...remotes.values()].filter((r) => r.name && r.name !== '…');
+    if (!others.length) onl.append(el('div', { class: 'note' }, 'ما فيه لاعبين متصلين غيرك الحين.'));
+    for (const r of others) onl.append(item({ em: (JOBS[r.job] || JOBS.none).emoji, title: r.name + (r.wanted ? ' ' + stars(r.wanted) : ''), sub: (JOBS[r.job] || JOBS.none).name + (r.jail ? ' · 🔒' : ''), onClick: () => openAdminPlayer(r) }));
+    const fill = () => {
+      all.innerHTML = '';
+      if (!admAll) return all.append(el('div', { class: 'note' }, '⏳ جاري التحميل…'));
+      const t = q.value.trim();
+      const rows = admAll.filter((p) => p.id !== me.id && (!t || p.name.indexOf(t) >= 0));
+      if (!rows.length) all.append(el('div', { class: 'note' }, 'ما فيه نتائج.'));
+      for (const p of rows.slice(0, 60)) {
+        all.append(item({ em: p.banned ? '⛔' : p.is_admin ? '🛡️' : (JOBS[p.job] || JOBS.none).emoji, title: p.name, sub: ago(p.seen_ago) + (p.banned ? ' · محظور' : ''), price: money(p.money),
+          onClick: () => { const r = remotes.get(p.id) || { id: p.id, name: p.name, offline: true }; r.banned = p.banned; r.money = p.money; openAdminPlayer(r); } }));
+      }
+    };
+    q.oninput = fill;
+    fill();
+    net.rpc('rp_admin_players').then((rows) => { admAll = rows; if (all.isConnected) fill(); }).catch(fail);
+    return [q, admH('🟢 المتصلين الحين (' + others.length + ')'), onl, admH('📋 كل الحسابات'), all];
+  }
+  const openAdminPlayer = (r) => phoneShow('🛡️ ' + r.name, () => adminPlayerNodes(r));
+
+  function admCityTab(s) {
+    const g = s.gov || {}, e = s.elect;
+    const post = el('input', { class: 'field', maxlength: '200', placeholder: 'خبر عاجل يظهر بقناة الأخبار…' });
+    const seats = el('div', { class: 'list' });
+    for (const k of Object.keys(ASEATS)) {
+      const st = (s.seats || []).find((x) => x.seat === k) || {};
+      seats.append(item({ em: ASEATS[k][0], title: ASEATS[k][1], sub: st.name ? '👤 ' + st.name : 'فاضي', onClick: () => openSheet(ASEATS[k][0] + ' ' + ASEATS[k][1], [
+        abtn('👤 عيّن لاعب', 'big blue', () => { closeSheet(); admPick('اختر ' + ASEATS[k][1], async (p) => { if (await adminCall('rp_admin_seat', { p_seat: k, p_to: p.id }, '🎖️ تم التعيين')) { net.send('e', { to: p.id, k: 'admin', by: 'الأدمن', msg: '🎖️ الأدمن عيّنك ' + ASEATS[k][1] + '!' }); admAfter(true); } }); }),
+        st.name ? abtn('❌ فضّي المنصب', 'big red', () => { closeSheet(); admAfter(adminDo('seat_clear', { seat: k }, 'فضّيت المنصب')); }) : null].filter(Boolean)) }));
+    }
+    const feed = el('div', { class: 'list' });
+    for (const f of (s.feed || [])) feed.append(item({ em: f.em, title: f.txt, sub: ago(Math.max(0, Date.now() / 1000 - f.at)) + ' · اضغط للحذف', onClick: () => confirm('تحذف هذا الخبر؟') && admAfter(adminDo('feed_del', { id: f.id }, '🗑️ انحذف')) }));
+    if (!feed.childNodes.length) feed.append(el('div', { class: 'note' }, 'ما فيه أخبار.'));
+    return [
+      admH('🏛️ رئيس البلدية'),
+      el('div', { class: 'note' }, g.mayor_name ? '👑 ' + g.mayor_name + (g.term_end ? ' · تنتهي فترته ' + new Date(g.term_end * 1000).toLocaleDateString('ar') : '') : 'ما فيه رئيس حالياً'),
+      el('div', { class: 'note' }, e ? '🗳️ فيه انتخابات شغّالة (' + (Date.now() / 1000 < e.run_end ? 'الترشيح' : 'التصويت') + ')' : 'ما فيه انتخابات الحين'),
+      el('div', { class: 'row2' },
+        abtn('👑 عيّن رئيس', 'blue', () => admPick('اختر رئيس البلدية', (p) => admAfter(adminDo('mayor', { to: p.id }, '👑 صار ' + p.name + ' رئيس البلدية', '🏛️ الأدمن عيّن ' + p.name + ' رئيساً للبلدية')))),
+        g.mayor_name ? abtn('❌ شيل الرئيس', 'red', () => confirm('تشيل الرئيس؟ بتبدأ انتخابات جديدة تلقائياً') && admAfter(adminDo('mayor', {}, 'انشال الرئيس'))) : null),
+      ...LC.City.adminNodes(),
+      admH('🏦 خزينة البلدية', money(g.treasury || 0) + ' · الضريبة ' + (g.tax || 0) + '%'),
+      abtn('✏️ حدد مبلغ الخزينة', '', () => { const n = askNum('كم تبي الخزينة؟', g.treasury || 0); if (n != null) admAfter(adminDo('treasury', { amount: n }, '🏦 تعدلت الخزينة')); }),
+      admH('🎖️ المناصب'), seats,
+      admH('📰 الأخبار'), post,
+      el('div', { class: 'row2' },
+        abtn('📰 انشر خبر', 'blue', () => { const t = post.value.trim(); if (!t) return toast('اكتب الخبر أول', 'bad'); admAfter(adminDo('feed_post', { txt: t, em: '📰' }, '📰 انتشر الخبر', '📰 ' + t)); }),
+        abtn('🗑️ امسح الكل', 'red', () => confirm('تمسح كل الأخبار؟') && admAfter(adminDo('feed_clear', {}, '🗑️ انمسحت الأخبار')))),
+      feed,
+    ];
+  }
+
+  function admEcoTab(s) {
+    const mk = el('div', { class: 'list' });
+    for (const [sym, p] of Object.entries(s.market || {})) {
+      mk.append(el('div', { class: 'adm-row' }, el('b', null, sym), el('span', null, '$' + Number(p).toFixed(2)),
+        abtn('▲ 10%', 'green', () => admAfter(adminDo('market_bump', { sym, pct: 10 }, '📈 ' + sym + ' ارتفع'))),
+        abtn('▼ 10%', 'red', () => admAfter(adminDo('market_bump', { sym, pct: -10 }, '📉 ' + sym + ' نزل')))));
+    }
+    const gangs = el('div', { class: 'list' });
+    for (const g of (s.gangs || [])) {
+      gangs.append(item({ em: '🏴', title: g.name, sub: '👤 ' + (g.leader || '—') + ' · ' + g.members + ' أعضاء · ' + g.zones + ' مناطق', price: money(g.bank), onClick: () => openSheet('🏴 ' + g.name, [
+        abtn('🏦 حدد رصيد العصابة', 'big', () => { const n = askNum('رصيد بنك العصابة؟', g.bank); closeSheet(); if (n != null) admAfter(adminDo('gang_bank', { id: g.id, amount: n }, '🏦 تعدل الرصيد')); }),
+        abtn('💣 احذف العصابة', 'big red', () => { closeSheet(); if (confirm('تحذف عصابة ' + g.name + '؟ الأعضاء يطلعون والمناطق ترجع فاضية')) admAfter(adminDo('gang_del', { id: g.id }, '💣 انحذفت العصابة', '🏴 الإدارة حلّت عصابة ' + g.name)); })]) }));
+    }
+    if (!gangs.childNodes.length) gangs.append(el('div', { class: 'note' }, 'ما فيه عصابات.'));
+    const h = s.heist;
+    return [
+      admH('📈 سوق الأسهم'), mk,
+      abtn('♻️ رجّع الأسعار للأساس', 'big', () => confirm('ترجع كل الأسهم لسعرها الأساسي؟') && admAfter(adminDo('market_reset', {}, '♻️ رجعت الأسعار'))),
+      admH('🏴 العصابات', (s.turf || 0) + ' مناطق محتلة'), gangs,
+      abtn('🗺️ صفّر كل المناطق', 'big', () => confirm('ترجع كل المناطق محايدة؟') && admAfter(adminDo('turf_reset', {}, '🗺️ صارت كل المناطق محايدة'))),
+      admH('🏦 سرقة البنك', h ? 'آخر سرقة ' + ago(Math.max(0, Date.now() / 1000 - h.start)) : 'ما فيه'),
+      abtn('🔄 صفّر السرقة (يقدرون يسرقون الحين)', 'big', () => admAfter(adminDo('heist_reset', {}, '🔄 تصفّرت السرقة'))),
+      admH('🏁 السباقات'),
+      abtn('🗑️ امسح كل الأرقام القياسية', 'big red', () => confirm('تمسح لوحة الأرقام لكل المسارات؟') && admAfter(adminDo('races_reset', {}, '🗑️ انمسحت الأرقام'))),
+    ];
+  }
+
+  function admEventsTab(s) {
+    const o = (s && s.over) || {}, now = Date.now() / 1000;
+    const wx = o.admin_wx && o.admin_wx.until > now ? o.admin_wx : null;
+    const ds = o.admin_dis && o.admin_dis.t1 > now ? o.admin_dis : null;
+    const war = LC.Army.war();
+    return [
+      admH('🌦️ الطقس', 'الحين: ' + LC.City.weatherIcon() + (wx ? ' (من الأدمن ' + Math.ceil((wx.until - now) / 60) + ' د)' : '')),
+      el('div', { class: 'adm-wrap' }, ...Object.keys(WXN).map((k) => abtn(WXN[k], wx && wx.k === k ? 'blue' : '', () => admAfter(adminDo('weather', { k, min: 30 }, 'الطقس صار ' + WXN[k] + ' لمدة 30 دقيقة', '🌦️ تغيّر الطقس: ' + WXN[k]))))),
+      wx ? abtn('🔁 رجّع الطقس طبيعي', 'big', () => admAfter(adminDo('weather', {}, 'رجع الطقس طبيعي'))) : null,
+      admH('🚨 كوارث وطوارئ', ds ? 'شغّال: ' + DISN[ds.kind] : 'الإطفاء والإسعاف والشرطة ياخذون مكافأة'),
+      el('div', { class: 'adm-wrap' }, ...Object.keys(DISN).map((k) => abtn(DISN[k], 'red', () => admAfter(adminDo('disaster', { kind: k }, 'بدأ ' + DISN[k], DISN[k] + ' في المدينة!'))))),
+      ds ? abtn('✅ أنهِ الكارثة', 'big', () => admAfter(adminDo('disaster', {}, 'انتهت الكارثة'))) : null,
+      admH('🪖 الجيش'),
+      war ? abtn('🏳️ أوقف الحرب', 'big', () => { stopWarNow(); admRefresh(); }) : abtn('🚨 هجوم على المدينة (حرب 6 دقايق)', 'big red', () => { startWarNow(); closePhone(); }),
+      abtn('✈️ عرض جوي', 'big', () => { startAirshowNow(); closePhone(); }),
+    ];
+  }
+
   function adminPlayerNodes(r) {
+    const info = el('div', { class: 'adm-info' }, el('div', { class: 'note' }, '⏳ جاري تحميل بيانات اللاعب…'));
+    const reload = () => phoneShow('🛡️ ' + r.name, () => adminPlayerNodes(r), false);
     const act = (em, title, fn, args, ev, ok) => item({ em, title, onClick: async () => {
-      if (await adminCall(fn, Object.assign({ p_to: r.id }, args), ok)) { if (ev) net.send('e', Object.assign({ to: r.id, by: 'الأدمن' }, ev)); if (args && args.p_ban !== undefined) r.banned = args.p_ban; phoneShow('🛡️ ' + r.name, () => adminPlayerNodes(r), false); }
+      if (await adminCall(fn, Object.assign({ p_to: r.id }, args), ok)) { if (ev) net.send('e', Object.assign({ to: r.id, by: 'الأدمن' }, ev)); if (args && args.p_ban !== undefined) r.banned = args.p_ban; reload(); }
     } });
-    const list = el('div', { class: 'list' },
+    const cact = (em, title, action, args, msg, ok, ask) => item({ em, title, onClick: async () => {
+      if (ask && !confirm(ask)) return;
+      if (await adminDo(action, Object.assign({ to: r.id }, args), ok)) { if (msg) net.send('e', { to: r.id, k: 'admin', by: 'الأدمن', msg }); reload(); }
+    } });
+    adminGet('player', { to: r.id }).then((p) => {
+      if (!p || !info.isConnected) return;
+      const j = JOBS[p.job] || JOBS.none, st = p.stocks ? Object.entries(p.stocks).filter(([, q]) => q > 0) : [];
+      info.innerHTML = '';
+      info.append(el('div', { class: 'adm-grid' },
+        tile('💵', money(p.money), 'فلوس'), tile(j.emoji, j.name, 'الوظيفة'), tile('✅', p.jobs_done, 'مهمات'),
+        tile('⭐', p.wanted || 0, 'نجوم'), tile('🔒', p.jail ? Math.ceil(p.jail / 60) + ' د' : 'لا', 'سجن'), tile('🕒', ago(p.seen_ago), 'آخر ظهور')),
+        el('div', { class: 'note' }, [
+          p.mayor ? '👑 رئيس البلدية' : '', p.seat && ASEATS[p.seat] ? ASEATS[p.seat][0] + ' ' + ASEATS[p.seat][1] : '',
+          p.gang ? '🏴 ' + p.gang.name + (p.gang.leader ? ' (زعيم)' : '') : '', p.spouse ? '💍 متزوج من ' + p.spouse : '',
+          '🏘️ ' + p.props.length + ' أملاك', '🚗 ' + (p.cars || []).length + ' سيارات', st.length ? '📈 ' + st.map(([k, q]) => k + '×' + q).join(' ') : '',
+          '📆 حسابه من ' + ago(p.created).replace('قبل ', ''),
+        ].filter(Boolean).join(' · ')));
+    });
+    const money1 = el('div', { class: 'list' },
       act('💵', 'أعطه $1,000', 'rp_admin_give', { p_amount: 1000 }, { k: 'pay', amt: 1000 }),
       act('💵', 'أعطه $10,000', 'rp_admin_give', { p_amount: 10000 }, { k: 'pay', amt: 10000 }),
-      act('➖', 'اسحب منه $1,000', 'rp_admin_give', { p_amount: -1000 }, { k: 'admin', msg: '🛡️ الأدمن سحب منك $1,000' }));
+      act('➖', 'اسحب منه $1,000', 'rp_admin_give', { p_amount: -1000 }, { k: 'admin', msg: '🛡️ الأدمن سحب منك $1,000' }),
+      item({ em: '✏️', title: 'حدد فلوسه بالضبط', onClick: async () => { const n = askNum('كم تبي فلوس ' + r.name + '؟', r.money); if (n != null && await adminDo('set_money', { to: r.id, amount: n }, '✏️ صارت فلوسه ' + money(n))) { r.money = n; net.send('e', { to: r.id, k: 'admin', by: 'الأدمن', msg: '🛡️ الأدمن عدّل فلوسك' }); reload(); } } }));
+    const law = el('div', { class: 'list' });
     if (!r.offline) {
-      list.append(
+      law.append(
         act('⭐', 'خله مطلوب ⭐⭐⭐⭐⭐', 'rp_admin_set', { p_field: 'wanted', p_val: 5 }, { k: 'admin', msg: '🛡️ الأدمن خلاك مطلوب للشرطة!' }),
         act('✨', 'امسح نجومه', 'rp_admin_set', { p_field: 'wanted', p_val: 0 }, { k: 'admin', msg: '🛡️ الأدمن مسح نجومك' }),
         act('🔒', 'سجن 3 دقايق', 'rp_admin_set', { p_field: 'jail', p_val: 180 }, { k: 'admin', msg: '🛡️ الأدمن سجنك' }),
@@ -1564,30 +1761,34 @@
           if (inCar && myCar) { myCar.x = r.x; myCar.y = r.y + 40; myCar.v = 0; if (carHits(myCar, myCar.x, myCar.y, myCar.a)) { exitCar(); player.x = r.x; player.y = r.y; } }
           else { player.x = r.x; player.y = r.y; }
           toast('🧭 وصلت عند ' + r.name);
-        } }),
-        act('🎖️', 'عيّنه رئيس مركز الشرطة', 'rp_admin_seat', { p_seat: 'police_chief' }, { k: 'admin', msg: '🎖️ الأدمن عيّنك رئيس مركز الشرطة!' }, '🎖️ تم التعيين'),
-        act('🏥', 'عيّنه مدير المستشفى', 'rp_admin_seat', { p_seat: 'hospital_director' }, { k: 'admin', msg: '🏥 الأدمن عيّنك مدير المستشفى!' }, '🏥 تم التعيين'),
-        act('👢', 'اطرده من السيرفر', 'rp_admin_kick', {}, { k: 'kick' }, '👢 طردته'));
+        } }));
     }
-    list.append(r.banned
+    const work = el('div', { class: 'list' },
+      item({ em: '💼', title: 'غيّر وظيفته', onClick: () => openSheet('💼 وظيفة ' + r.name, [el('div', { class: 'list' }, ...Object.keys(JOBS).concat(['army']).filter((k, i, a) => a.indexOf(k) === i).map((k) => {
+        const j = k === 'army' ? { emoji: '🪖', name: 'جندي' } : JOBS[k];
+        return item({ em: j.emoji, title: j.name, onClick: async () => { closeSheet(); if (await adminDo('set_job', { to: r.id, job: k }, '💼 صار ' + j.name)) { net.send('e', { to: r.id, k: 'admin', by: 'الأدمن', msg: '💼 الأدمن غيّر وظيفتك إلى ' + j.name }); reload(); } } });
+      }))]) }),
+      ...Object.keys(ASEATS).map((k) => act(ASEATS[k][0], 'عيّنه ' + ASEATS[k][1], 'rp_admin_seat', { p_seat: k }, { k: 'admin', msg: ASEATS[k][0] + ' الأدمن عيّنك ' + ASEATS[k][1] + '!' }, '🎖️ تم التعيين')),
+      cact('👑', 'عيّنه رئيس البلدية', 'mayor', {}, '👑 الأدمن عيّنك رئيس البلدية!', '👑 صار رئيس البلدية'));
+    const city = el('div', { class: 'list' },
+      cact('💔', 'طلّقه (فك الزواج)', 'divorce', {}, '💔 الأدمن فك زواجك', '💔 انفك الزواج', 'تفك زواجه؟'),
+      cact('🏴', 'طلّعه من العصابة', 'gang_kick', {}, '🏴 الأدمن طلّعك من العصابة', '🏴 طلع من العصابة', 'تطلّعه من عصابته؟'),
+      cact('🏚️', 'صادر كل أملاكه', 'props_clear', {}, '🏚️ الأدمن صادر أملاكك', '🏚️ انصادرت الأملاك', 'تصادر كل بيوته ومحلاته؟'),
+      cact('📉', 'صفّر أسهمه', 'stocks_clear', {}, '📉 الأدمن صفّر أسهمك', '📉 تصفّرت الأسهم', 'تمسح كل أسهمه؟'),
+      cact('⏱️', 'صفّر كل أوقات الانتظار عنده', 'reset_cd', {}, '⏱️ الأدمن صفّر أوقات الانتظار عندك', '⏱️ تصفّرت'));
+    const danger = el('div', { class: 'list' });
+    if (!r.offline) danger.append(act('👢', 'اطرده من السيرفر', 'rp_admin_kick', {}, { k: 'kick' }, '👢 طردته'));
+    danger.append(r.banned
       ? act('✅', 'فك الحظر', 'rp_admin_ban', { p_ban: false }, null, '✅ فكيت الحظر')
       : act('⛔', 'احظره', 'rp_admin_ban', { p_ban: true }, { k: 'kick' }, '⛔ حظرته'));
-    return [el('div', { class: 'note' }, (r.offline ? '⚫ غير متصل' : '🟢 متصل') + (r.money != null ? ' · ' + money(r.money) : '')), list];
+    return [el('div', { class: 'note', style: 'font-weight:700' }, (r.offline ? '⚫ غير متصل' : '🟢 متصل') + (r.money != null ? ' · ' + money(r.money) : '')), info,
+      admH('💵 الفلوس'), money1,
+      law.childNodes.length ? admH('👮 الشرطة والسجن') : null, law.childNodes.length ? law : null,
+      admH('💼 الوظيفة والمناصب'), work,
+      admH('🏙️ المدينة'), city,
+      admH('⚠️ عقوبات'), danger];
   }
-  async function adminAll() {
-    try {
-      const rows = await net.rpc('rp_admin_players');
-      const ago = (s) => (s < 120 ? 'الحين' : s < 7200 ? 'قبل ' + Math.round(s / 60) + ' دقيقة' : s < 172800 ? 'قبل ' + Math.round(s / 3600) + ' ساعة' : 'قبل ' + Math.round(s / 86400) + ' يوم');
-      const list = el('div', { class: 'list' });
-      for (const p of rows) {
-        if (p.id === me.id) continue;
-        const r = remotes.get(p.id) || { id: p.id, name: p.name, offline: true };
-        r.banned = p.banned; r.money = p.money;
-        list.append(item({ em: p.banned ? '⛔' : p.is_admin ? '🛡️' : (JOBS[p.job] || JOBS.none).emoji, title: p.name, sub: ago(p.seen_ago) + (p.banned ? ' · محظور' : ''), price: money(p.money), onClick: () => phoneShow('🛡️ ' + p.name, () => adminPlayerNodes(r)) }));
-      }
-      phoneShow('📋 كل الحسابات', [list]);
-    } catch (e) { fail(e); }
-  }
+
 
   // ---------------- news / double pay ----------------
   async function checkNews(show) {
