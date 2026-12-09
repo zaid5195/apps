@@ -377,6 +377,8 @@
   }
   function spawnCar(type) {
     if (inCar) exitCar();
+    const inRm = LC.roomAt(player.x, player.y);
+    if (inRm) exitRoom(inRm, true);
     myCar = placeCarNear(type);
     if (!jailed()) { inCar = true; player.moving = false; }
     toast(LC.VEH[type].emoji + ' ' + LC.VEH[type].name + ' — أنت داخلها، يلا!', 'good');
@@ -601,6 +603,23 @@
       inp,
       el('button', { class: 'btn big blue', onclick: () => { const t = inp.value.trim(); if (!t) return; net.send('e', { k: 'dept', job: isChief ? 'police' : 'medic', by: me.name, msg: t }); inp.value = ''; toast('📢 انرسل التعميم', 'good'); } }, '📢 أرسل تعميم'),
     ];
+    const sjob = isChief ? 'police' : 'medic', dept = isChief ? 'الشرطة' : 'المستشفى';
+    const staff = el('div', { class: 'list' });
+    const team = [...remotes.values()].filter((r) => r.name && r.name !== '…');
+    if (!team.length) staff.append(el('div', { class: 'note' }, 'ما فيه لاعبين متصلين الحين.'));
+    for (const r of team) {
+      const inDept = r.job === sjob;
+      staff.append(el('div', { class: 'item' }, el('b', null, (JOBS[r.job] || JOBS.none).emoji + ' ' + r.name + (r.rk ? ' · ' + r.rk : '')),
+        inDept
+          ? el('button', { class: 'btn red', onclick: async () => {
+            try { setMe(await net.rpc('rp_boss_staff', { p_to: r.id, p_hire: false })); net.send('e', { k: 'fired', to: r.id, by: me.name, msg: '📄 ' + me.name + ' طردك من ' + dept }); addChat(null, '📄 ' + me.name + ' طرد ' + r.name + ' من ' + dept, true); toast('📄 طردت ' + r.name, 'good'); closeSheet(); } catch (e) { fail(e); }
+          } }, '📄 اطرده')
+          : el('button', { class: 'btn green', onclick: async () => {
+            try { setMe(await net.rpc('rp_boss_staff', { p_to: r.id, p_hire: true })); net.send('e', { k: 'hire', to: r.id, job: sjob, by: me.name, dept }); toast('📨 أرسلت عرض توظيف لـ' + r.name, 'good'); } catch (e) { fail(e); }
+          } }, '🤝 وظّفه')));
+    }
+    nodes.push(el('div', { class: 'note', style: 'font-weight:700;margin-top:8px' }, '👔 التوظيف والطرد في ' + dept + ':'),
+      el('div', { class: 'note' }, 'لما يكون فيه ' + (isChief ? 'رئيس مركز' : 'مدير') + '، ما أحد يقدر يدخل القسم إلا اللي توظفه أنت. والمطرود يرجع بدون وظيفة.'), staff);
     if (isChief) {
       const list = el('div', { class: 'list' });
       const others = [...remotes.values()].filter((r) => r.name && r.name !== '…' && r.job !== 'police');
@@ -892,6 +911,15 @@
     if (e.k === 'trial') { if (me.job === 'judge') { toast('⚖️ ' + e.by + ' طلب محاكمة! افتح الجوال ← المحكمة', 'good', 5000); sfx.chat(); } return; }
     if (e.k === 'dept') { if (e.job === 'all' || me.job === e.job) { toast('📢 ' + e.by + ': ' + String(e.msg).slice(0, 100), 'good', 6000); sfx.chat(); } return; }
     if (e.to !== me.id) return;
+    if (e.k === 'hire') {
+      sfx.chat();
+      openSheet('📨 عرض توظيف', [
+        el('div', { class: 'npcsay' }, '«' + e.by + ' يبيك تشتغل معه في ' + (e.dept || '') + '»'),
+        el('div', { class: 'row2' },
+          el('button', { class: 'btn green', onclick: () => chooseJob(e.job) }, '✅ أقبل'),
+          el('button', { class: 'btn', onclick: closeSheet }, '❌ لا شكرًا'))]);
+      return;
+    }
     if (e.msg) toast(String(e.msg).slice(0, 80), 'bad', 4000);
     if (e.k === 'pay') { toast('💸 ' + e.by + ' حوّل لك ' + money(e.amt), 'money', 3500); sfx.cash(); }
     if (e.k === 'fine') { toast('👮 ' + e.by + ' خالفك ' + money(e.amt), 'bad', 4000); sfx.bad(); }
@@ -949,7 +977,9 @@
     action = null;
     const slow = !inCar || Math.abs(myCar.v) < 40;
     if (slow) {
-      for (const pl of LC.places) if (dist(f, pl) < pl.r + (inCar ? 26 : 0)) { action = { label: pl.emoji + ' ' + pl.name, fn: () => openPlace(pl) }; break; }
+      const rm = curRoom();
+      if (rm) for (const s of rm.spots) if (dist(f, s) < s.r) { action = { label: s.label, fn: () => roomSpot(rm, s) }; break; }
+      if (!action) for (const pl of LC.places) if (dist(f, pl) < pl.r + (inCar ? 26 : 0)) { action = { label: pl.emoji + ' ' + pl.name, fn: () => openPlace(pl) }; break; }
       const h = myHouse();
       if (!action && me && me.house && h && dist(f, h) < 40) action = { label: '🏠 بيتي', fn: openHouse };
       if (!action && !inCar) for (const n of npcs) if (dist(f, n) < 46) { action = { label: '💬 ' + n.name, fn: () => talkTo(n) }; break; }
@@ -1075,17 +1105,74 @@
   }
   function policeMenu() {
     const nodes = [];
+    const inside = !!curRoom();
+    if (!inside) nodes.push(el('button', { class: 'btn big blue', onclick: () => enterRoom('police') }, '🚪 ادخل المركز'));
+    if (me.wanted > 0 && me.job !== 'police') nodes.push(el('button', { class: 'btn big red', onclick: surrender }, '🙌 سلّم نفسك ' + stars(me.wanted)));
     if (me.job === 'police') {
       nodes.push(el('div', { class: 'note' }, 'أنت شرطي 👮. اضغط على أي لاعب قريب منك تقدر تخالفه أو تقبض عليه (يدخل السجن 60 ثانية).'));
       nodes.push(el('button', { class: 'btn big blue', onclick: () => { closeSheet(); spawnCar('police'); } }, '🚓 طلّع الدورية'));
-    } else nodes.push(el('div', { class: 'note' }, 'مركز شرطة المدينة. تبي تصير شرطي؟ روح البلدية.'), el('button', { class: 'btn big green', onclick: () => chooseJob('police') }, '👮 قدّم على الشرطة'));
+    } else nodes.push(el('div', { class: 'note' }, 'مركز شرطة المدينة. تبي تصير شرطي؟ قدّم هنا. (إذا فيه رئيس مركز، هو اللي يوظفك)'), el('button', { class: 'btn big green', onclick: () => chooseJob('police') }, '👮 قدّم على الشرطة'));
     openSheet('🚓 مركز الشرطة', nodes);
   }
   function hospitalMenu() {
     const nodes = [el('div', { class: 'note' }, 'مستشفى المدينة.')];
+    if (!curRoom()) nodes.push(el('button', { class: 'btn big blue', onclick: () => enterRoom('hospital') }, '🚪 ادخل المستشفى'));
+    nodes.push(el('button', { class: 'btn big green', onclick: treat }, '🩺 علاج كامل — $35'));
     if (me.job !== 'medic') nodes.push(el('button', { class: 'btn big green', onclick: () => chooseJob('medic') }, '🚑 اشتغل مسعف'));
     else nodes.push(el('button', { class: 'btn big blue', onclick: () => { closeSheet(); spawnCar('ambulance'); } }, '🚑 طلّع الإسعاف'));
     openSheet('🏥 المستشفى', nodes);
+  }
+
+  // ---------------- inside buildings ----------------
+  function curRoom() { return inCar ? null : LC.roomAt(player.x, player.y); }
+  function enterRoom(place) {
+    const rm = LC.roomByPlace[place];
+    if (!rm) return;
+    if (robbery) return toast('مو وقته! 😅', 'bad');
+    if (inCar) exitCar();
+    closeSheet(); closePhone();
+    cops.length = 0;
+    player.x = rm.door.x; player.y = rm.door.y - 40; player.a = -Math.PI / 2;
+    cam.x = player.x; cam.y = player.y;
+    sfx.click(); toast('🚪 دخلت ' + rm.name);
+  }
+  function exitRoom(rm, quiet) {
+    const pl = LC.placeById[rm.place];
+    let x = pl.x, y = pl.y;
+    for (let i = 0; i < 24 && LC.hits(x, y, 10); i++) { x = pl.x + Math.cos(i) * (12 + i * 4); y = pl.y + Math.sin(i) * (12 + i * 4); }
+    player.x = x; player.y = y;
+    cam.x = x; cam.y = y;
+    closeSheet();
+    if (!quiet) { sfx.click(); toast('🚪 طلعت برا'); }
+  }
+  function roomSpot(rm, s) {
+    if (s.id === 'exit') return exitRoom(rm);
+    if (s.id === 'board') return openSheet('📋 لوحة المطلوبين', wantedNodes());
+    if (s.id === 'boss') return bossOffice(rm.place === 'police' ? 'police_chief' : 'hospital_director');
+    if (s.id === 'reception') return rm.place === 'police' ? policeMenu() : hospitalMenu();
+    if (s.id === 'bed') return openSheet('🛏️ العلاج', [el('div', { class: 'note' }, 'استلقِ على السرير والدكتور يفحصك ويعطيك أكل وسوائل. يرجع جوعك وعطشك 100%.'), el('button', { class: 'btn big green', onclick: treat }, '🩺 تعالج — $35')]);
+    if (s.id === 'pharmacy') {
+      return openSheet('💊 الصيدلية', [el('div', { class: 'list' },
+        item({ em: '💧', title: 'محلول وفيتامينات', sub: 'العطش +45', price: '$10', onClick: async () => { try { setMe(await net.rpc('rp_buy', { p_item: 'drink' })); needs.thirst = Math.min(100, needs.thirst + 45); renderHud(); sfx.cash(); toast('💊 الله يعافيك', 'good'); } catch (e) { fail(e); } } }),
+        item({ em: '🩺', title: 'علاج كامل', sub: 'الجوع والعطش 100%', price: '$35', onClick: treat }))]);
+    }
+  }
+  async function treat() {
+    try {
+      setMe(await net.rpc('rp_buy', { p_item: 'food' }));
+      setMe(await net.rpc('rp_buy', { p_item: 'drink' }));
+      needs.hunger = needs.thirst = 100; renderHud(); sfx.cash(); closeSheet();
+      toast('🩺 الدكتور: صحتك تمام، الله يعافيك!', 'good', 3500);
+    } catch (e) { fail(e); }
+  }
+  function bossOffice(seat) {
+    const S = SEATS[seat];
+    if (me.seat === seat) return openSheet(S.em + ' مكتب ' + S.title, chiefNodes());
+    const box = el('div');
+    const nodes = [el('div', { class: 'note' }, 'هذا مكتب ' + S.title + '. منه يوظّف ويطرد، ويرسل تعاميم للقسم.')];
+    if (me.job === S.job) { nodes.push(box); seatSection(box); }
+    else nodes.push(el('div', { class: 'note' }, 'المنصب لموظفي القسم بس.'));
+    openSheet(S.em + ' مكتب ' + S.title, nodes);
   }
 
   function bankNodes() {
@@ -1271,7 +1358,7 @@
     const list = el('div', { class: 'list' });
     const ws = [...remotes.values()].filter((r) => r.wanted > 0).sort((a, b) => b.wanted - a.wanted);
     if (!ws.length) list.append(el('div', { class: 'note' }, '😇 ما فيه مطلوبين الحين. المدينة آمنة.'));
-    for (const r of ws) list.append(item({ em: '🦹', title: r.name + ' ' + stars(r.wanted), sub: 'مكافأة القبض ' + money(100 + r.wanted * 150), price: '📍', onClick: () => { waypoint = { x: r.x, y: r.y, label: r.name, follow: r.id }; closePhone(); toast('📍 تتبع ' + r.name); } }));
+    for (const r of ws) list.append(item({ em: '🦹', title: r.name + ' ' + stars(r.wanted), sub: 'مكافأة القبض ' + money(100 + r.wanted * 150), price: '📍', onClick: () => { waypoint = { x: r.x, y: r.y, label: r.name, follow: r.id }; closePhone(); closeSheet(); toast('📍 تتبع ' + r.name); } }));
     return [el('div', { class: 'note' }, 'اللاعبين اللي سرقوا. اقرب منهم واضغط عليهم عشان تقبض عليهم.'), list];
   }
 
@@ -1470,6 +1557,12 @@
     const vx0 = cam.x - VW / 2 / cam.z, vy0 = cam.y - VH / 2 / cam.z, vx1 = cam.x + VW / 2 / cam.z, vy1 = cam.y + VH / 2 / cam.z;
     const vis = (x, y, m) => x > vx0 - m && x < vx1 + m && y > vy0 - m && y < vy1 + m;
     LC.drawStatic(ctx, vx0, vy0, vx1, vy1);
+    const vroom = LC.roomAt(cam.x, cam.y);
+    if (vroom) {
+      ctx.fillStyle = '#0b1020'; ctx.fillRect(vx0 - 20, vy0 - 20, vx1 - vx0 + 40, vy1 - vy0 + 40);
+      LC.drawRoom(ctx, vroom, t);
+      for (const s of vroom.spots) label(s.label, s.x, s.y - 30, '#fde68a', 11);
+    }
 
     if (mode === 'play') {
       for (const pl of LC.places) if (vis(pl.x, pl.y, 40)) drawMarker(pl.x, pl.y, pl.id === 'shop' ? '#f472b6' : '#facc15', t, pl.r - 6);
@@ -1521,7 +1614,7 @@
     }
 
     // night
-    const dk = darkness();
+    const dk = vroom ? 0 : darkness();
     if (dk > 0.02) {
       const s = 0.5;
       dctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1729,6 +1822,7 @@
   function manageCops() {
     const want = wantCops();
     if (!want) { cops.length = 0; return; }
+    if (curRoom()) return;
     const t = performance.now();
     if (cops.length < want && t - lastCopSpawn > 2500 && spawnCop()) {
       if (!lastCopSpawn || t - lastCopSpawn > 60000) { toast('🚓 الشرطة جاية! اهرب أو اركب سيارة', 'bad', 3500); sfx.bad(); }
@@ -1791,9 +1885,60 @@
         openCase();
       } }));
     }
+    list.append(item({ em: '💬', title: n.woman ? 'دردش معها' : 'دردش معه', sub: 'اكتب أي شي، ' + (n.woman ? 'ترد عليك بشخصيتها' : 'يرد عليك بشخصيته'), onClick: () => chatWith(lifeInfo(n), n) }));
     list.append(item({ em: '👋', title: 'مع السلامة', onClick: closeSheet }));
     nodes.push(list);
     openSheet('💬 ' + n.name, nodes);
+  }
+  function lifeInfo(n) {
+    return { id: 'L' + n.id, name: n.name, title: n.title, age: n.age, woman: n.woman, persona: n.persona, activity: LC.Life.activity(n, n.st || {}) };
+  }
+  function npcInfo(n) {
+    const pl = n.place && LC.placeById[n.place];
+    return { id: 'N' + npcs.indexOf(n), name: n.name, title: n.title || (pl ? 'في ' + pl.name : 'من سكان المدينة'), age: n.age || 45, woman: /مريم/.test(n.name),
+      persona: n.persona || ('كلامك المعتاد مثل: ' + n.say.join(' / ')), activity: pl ? 'واقف عند ' + pl.name : 'في الحديقة' };
+  }
+
+  // ---------------- talking with residents (AI) ----------------
+  const chatLogs = new Map();
+  const SMALLTALK = ['هههه والله؟ 😄', 'إيه والله صادق', 'الله يسعدك', 'ما أدري والله 🤔', 'سولف لي أكثر!', 'الدنيا زحمة اليوم', 'زين زين 👍'];
+  function chatWith(info, n) {
+    const log = chatLogs.get(info.id) || [];
+    chatLogs.set(info.id, log);
+    const box = el('div', { class: 'npcchat' });
+    const draw = () => {
+      box.innerHTML = '';
+      if (!log.length) box.append(el('div', { class: 'cm sys' }, 'قل له أي شي… سلام، سؤال، سالفة 🙂'));
+      for (let i = log.length - 1; i >= 0; i--) box.append(el('div', { class: 'cm ' + (log[i].who || 'them') }, log[i].t));
+    };
+    const inp = el('input', { class: 'field', maxlength: '200', placeholder: 'اكتب لـ' + info.name.split(' ')[0] + '…' });
+    let busy = false;
+    const send = async () => {
+      const t = inp.value.trim();
+      if (!t || busy) return;
+      busy = true; inp.value = '';
+      log.push({ who: 'me', t }); log.push({ who: 'them', t: '… يكتب' }); draw();
+      let res;
+      try { res = await net.npcChat(info, t); } catch (e) { res = null; }
+      log.pop();
+      let reply = res && res.reply;
+      if (!reply) {
+        if (res && res.reason === 'slow_down') reply = 'خفّ علينا شوي 😅 تعبت من السوالف، كلمني بعد شوي.';
+        else reply = (n.say && Math.random() < 0.5 ? n.say[(Math.random() * n.say.length) | 0] : SMALLTALK[(Math.random() * SMALLTALK.length) | 0]);
+      }
+      log.push({ who: 'them', t: reply });
+      if (!(res && res.reply) && res && res.reason === 'no_key' && !log.noted) { log.noted = true; log.push({ who: 'sys', t: 'ℹ️ الذكاء الاصطناعي لسا ما تفعّل في السيرفر، هذا رد بسيط مؤقت.' }); }
+      if (log.length > 40) log.splice(0, log.length - 40);
+      n.bubble = reply.slice(0, 60); n.bubbleT = performance.now();
+      busy = false; draw();
+    };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
+    draw();
+    openSheet('💬 ' + info.name, [
+      el('div', { class: 'note' }, '👤 ' + info.title + ' · ' + info.age + ' سنة'),
+      el('div', { class: 'chatrow' }, inp, el('button', { class: 'btn green', onclick: send }, 'أرسل')),
+      box,
+    ]);
   }
   function buildNpcs() {
     for (const d of NPC_DEFS) {
@@ -1818,7 +1963,7 @@
     }
   }
   function talkTo(n) {
-    const opts = n.opts().concat([['👋 مع السلامة', closeSheet]]);
+    const opts = [['💬 دردش معه', () => chatWith(npcInfo(n), n)]].concat(n.opts(), [['👋 مع السلامة', closeSheet]]);
     const list = el('div', { class: 'list' });
     for (const [title, fn] of opts) list.append(item({ em: title.split(' ')[0], title: title.split(' ').slice(1).join(' '), onClick: fn }));
     const tip = n.tips[(Math.random() * n.tips.length) | 0];
@@ -1841,8 +1986,10 @@
     const t = now / 1000;
     if (cam.shake > 0) cam.shake -= dt;
     const f = mode === 'play' ? focus() : { x: cam.x, y: cam.y };
-    for (const c of ai) { updateAI(c, dt); if (Math.hypot(c.x - f.x, c.y - f.y) > 1500) spawnAI(c, f); }
-    for (const pd of peds) { updatePed(pd, dt); if (Math.hypot(pd.x - f.x, pd.y - f.y) > 1300) spawnPed(pd, f); }
+    if (!LC.roomAt(f.x, f.y)) {
+      for (const c of ai) { updateAI(c, dt); if (Math.hypot(c.x - f.x, c.y - f.y) > 1500) spawnAI(c, f); }
+      for (const pd of peds) { updatePed(pd, dt); if (Math.hypot(pd.x - f.x, pd.y - f.y) > 1300) spawnPed(pd, f); }
+    }
 
     if (mode === 'play') {
       updatePlayer(dt);

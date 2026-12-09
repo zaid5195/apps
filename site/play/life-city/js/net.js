@@ -35,6 +35,7 @@
     not_judge: 'هذا للقاضي بس ⚖️',
     not_chief: 'هذا لرئيس مركز الشرطة بس',
     not_jailed: 'هذا اللاعب مو في السجن',
+    need_hire: '🎖️ لازم رئيس القسم يوظفك أول، كلّمه أو انتظر عرض توظيف',
   };
   LC.errorText = function (e) {
     const m = (e && (e.message || e.code || String(e))) || '';
@@ -91,6 +92,11 @@
         const { data, error } = await sb.rpc('rp_seats');
         if (error) throw error;
         return data;
+      },
+      async npcChat(npc, message) {
+        const { data, error } = await sb.functions.invoke('npc-chat', { body: { token: token(), npc, message } });
+        if (error) return { reply: null, reason: 'net' };
+        return data || { reply: null, reason: 'net' };
       },
       async news() {
         const { data, error } = await sb.rpc('rp_news');
@@ -165,6 +171,7 @@
       },
       rp_me() { if (!db.me) fail('no_player'); return prof(); },
       rp_set_job(a) { if (a.p_job === 'judge' && ((db.me.xp || {}).lawyer || 0) < 30) fail('need_rank'); db.me.job = a.p_job; if (db.seat === db.me.id) db.seat = null; return prof(); },
+      rp_boss_staff(a) { if (db.seat !== db.me.id) fail('not_chief'); return prof(); },
       rp_claim_seat(a) { if (((db.me.xp || {})[db.me.job] || 0) < 60) fail('need_rank'); db.seat = db.me.id; db.seatName = a.p_seat; return prof(); },
       rp_leave_seat() { db.seat = null; return prof(); },
       rp_admin_seat() { return []; },
@@ -248,6 +255,11 @@
         const out = fns[name](Object.assign({ p_token: token() }, args || {}));
         save();
         return JSON.parse(JSON.stringify(out));
+      },
+      async npcChat(npc, message) {
+        await new Promise((r) => setTimeout(r, 500));
+        if (/key|مفتاح/.test(message)) return { reply: null, reason: 'no_key' };
+        return { reply: 'هلا ' + (db.me ? db.me.name : '') + '! أنا ' + npc.name + '، ' + npc.title + '. قلت: «' + message.slice(0, 30) + '»؟ والله سؤال حلو 😄' };
       },
       async seats() { return [{ seat: 'police_chief', name: db.seat === (db.me && db.me.id) && db.seatName === 'police_chief' ? db.me.name : 'سلطان', away: false }, { seat: 'hospital_director', name: db.seat === (db.me && db.me.id) && db.seatName === 'hospital_director' ? db.me.name : null }]; },
       async news() { return Object.assign({ txt: null, by: null, at: 0 }, db.news || {}, { double_for: Math.max(0, Math.round((db.double || 0) - now())) }); },

@@ -16,7 +16,8 @@
   const ROLES = [
     ['hospital', 'طبيب', 'medic'], ['hospital', 'ممرضة', 'medic', 1], ['hospital', 'طبيب أطفال', 'medic'],
     ['bank', 'موظف بنك'], ['bank', 'محاسبة', null, 1],
-    ['police', 'ضابط شرطة', 'police'], ['police', 'شرطي مرور', 'police'],
+    ['police', 'ضابط شرطة', 'police'], ['police', 'شرطي مرور', 'police'], ['police', 'محققة', 'police', 1], ['police', 'موظف استقبال المركز', 'police'],
+    ['hospital', 'صيدلي', 'medic'], ['hospital', 'موظفة استقبال', 'medic', 1],
     ['court', 'قاضي', 'judge'], ['court', 'محامية', 'lawyer', 1], ['court', 'محامي', 'lawyer'], ['court', 'كاتب المحكمة'],
     ['market', 'بائع خضار'], ['market', 'كاشيرة', null, 1],
     ['hall', 'موظف بلدية'], ['hall', 'سكرتيرة', null, 1],
@@ -73,6 +74,13 @@
   const food = () => LC.places.filter((p) => p.id === 'shop' || p.id === 'market');
   function spotNear(x, y, r, spread) { return { x: x + (r() - 0.5) * spread, y: y + 4 + r() * 16 }; }
 
+  // how each resident talks and thinks, used when the player chats with them
+  const TRAITS = [
+    'مرح ويحب النكت والضحك', 'جدي ومختصر وما يحب كثرة الكلام', 'طيب وكريم ويحب يساعد الناس', 'فضولي ويحب السوالف وأخبار الناس',
+    'متذمر دايم من الغلاء والزحمة بس قلبه طيب', 'متفائل ويشجع الكل', 'خجول ويتكلم بهدوء', 'فخور بشغله ويحب يتكلم عنه',
+    'يحب الرياضة وكرة القدم', 'يحب الأكل ودايم يتكلم عن المطاعم', 'حكيم ويحب يعطي نصايح', 'عصبي شوي بس يحترم اللي يحترمه',
+  ];
+  const slots = {};
   function build() {
     const r = LC.rng(777);
     ROLES.forEach((role, i) => {
@@ -88,6 +96,7 @@
         work: { x: ws.x, y: ws.y, door: work, label: work.name, kind: 'work', place },
         home: { x: home.x, y: home.y, label: 'البيت', kind: 'home', hidden: true },
         walk: 0, plans: new Map(), bubble: null, bubbleT: 0, sayT: 5 + r() * 15,
+        persona: TRAITS[(i * 5) % TRAITS.length], slot: (slots[place] = (slots[place] || 0) + 1) - 1,
       });
     });
   }
@@ -215,7 +224,11 @@
       for (const n of people) {
         const st = stateOf(n, nowMs);
         n.st = st; n.x = st.x; n.y = st.y;
-        if (st.a != null) n.a = st.a;
+        // at work in a building with an inside: sit at their place in there
+        const rm = st.mode === 'stand' && st.at && st.at.kind === 'work' && LC.roomByPlace && LC.roomByPlace[n.work.place];
+        n.inside = rm && rm.staff[n.slot] ? rm : null;
+        if (n.inside) { n.x = rm.staff[n.slot].x; n.y = rm.staff[n.slot].y; n.a = -Math.PI / 2; }
+        else if (st.a != null) n.a = st.a;
         else if (n.a == null) n.a = Math.PI / 2;
         if (st.mode === 'walk') n.walk = st.moved * 0.09;
         n.sayT -= dt;

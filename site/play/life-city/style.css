@@ -144,3 +144,11 @@ body.driving #joyzone, body.driving #joy { display: none; }
 .fact { background: #0f172a; border: 1px solid #334155; border-radius: 9px; padding: 7px 10px; font-size: 14px; }
 .xpbar { height: 10px; background: #1e293b; border-radius: 6px; overflow: hidden; margin: 6px 0; }
 .xpbar i { display: block; height: 100%; background: linear-gradient(90deg, #22c55e, #facc15); }
+.chatrow { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.chatrow .field { flex: 1; margin: 0; }
+.chatrow .btn { width: auto; padding: 10px 16px; margin: 0; }
+.npcchat { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; }
+.npcchat .cm { padding: 8px 12px; border-radius: 14px; max-width: 85%; line-height: 1.5; font-size: 15px; }
+.npcchat .cm.me { align-self: flex-start; background: #2563eb; color: #fff; }
+.npcchat .cm.them { align-self: flex-end; background: #f1f5f9; color: #0f172a; }
+.npcchat .cm.sys { align-self: center; background: transparent; color: #94a3b8; font-size: 13px; }
