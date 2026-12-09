@@ -89,6 +89,11 @@
     c.translate(x, y);
     c.fillStyle = 'rgba(0,0,0,0.32)';
     c.save(); c.rotate(a); rr(c, -L / 2 + 4, -W / 2 + 5, L, W, 7); c.fill(); c.restore();
+    if (o && o.neon) {
+      c.save(); c.rotate(a); c.globalAlpha = 0.55 + Math.sin(Date.now() / 200) * 0.15;
+      c.fillStyle = o.neon; c.shadowColor = o.neon; c.shadowBlur = 18;
+      rr(c, -L / 2 - 3, -W / 2 - 4, L + 6, W + 8, 10); c.fill(); c.restore();
+    }
     c.rotate(a);
     // wheels
     c.fillStyle = '#0b0b0b';

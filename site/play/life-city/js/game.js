@@ -486,6 +486,7 @@
   }
   function applyDrive(c, d, dt, throttle, steer, maxV) {
     c.brake = false;
+    if (!d.air) { const k = LC.City.drive(c); maxV *= k.max; steer *= k.turn; }
     if (throttle > 0) { c.v += (c.v < 0 ? 600 : d.acc) * throttle * dt; }
     else if (throttle < 0) {
       if (c.v > 5) { c.v -= 560 * dt; c.brake = true; }
@@ -561,6 +562,7 @@
     } else toast('🎯 إصابة!', 'good');
   };
   LC.Army.onWarWon = function () {
+    if (me.seat === 'army_commander' || me.is_admin) net.rpc('rp_army_event', { p_kind: 'won' }).catch(() => {});
     toast('🎉 انتصر الجيش! العدو انهزم والمدينة آمنة', 'good', 7000); sfx.cash();
     addChat(null, '🎉 الجيش صدّ الهجوم وحمى المدينة!', true);
     setTimeout(() => LC.Army.endWar(), 3000);
@@ -955,7 +957,7 @@
   // ---------------- profile ----------------
   function setMe(p) {
     const jobChanged = me && me.job !== p.job;
-    const wantedChanged = me && ((me.wanted || 0) !== (p.wanted || 0) || me.rankTitle !== titleOf(p));
+    const wantedChanged = me && ((me.wanted || 0) !== (p.wanted || 0) || me.rankTitle !== titleOf(p) || (me.gang || null) !== (p.gang || null) || (me.spouse || null) !== (p.spouse || null));
     p.rankTitle = titleOf(p);
     if (kickBase != null && p.kicked_at > kickBase) return kicked();
     me = p;
@@ -977,6 +979,8 @@
   }
   function myHouse() {
     if (!me) return null;
+    const hi = LC.City.homeIdx();
+    if (hi != null) return LC.houses[hi];
     let h = 0;
     for (const ch of me.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
     return LC.houses[h % LC.houses.length];
@@ -1005,6 +1009,7 @@
       c: myCar && !inCar ? [myCar.type, Math.round(myCar.x), Math.round(myCar.y), +myCar.a.toFixed(2)] : 0,
       j: jailed() ? 1 : 0,
       h: inCar && myCar.alt ? +myCar.alt.toFixed(2) : 0,
+      md: inCar ? LC.City.myMd(myCar.type) : 0,
       tu: inCar && myCar.turret != null ? +myCar.turret.toFixed(2) : undefined,
       cp: cops.length ? cops.map((c) => [Math.round(c.x), Math.round(c.y), +c.a.toFixed(1)]) : 0,
     };
@@ -1020,7 +1025,7 @@
       if (me && p.id === me.id) continue;
       let r = remotes.get(p.id);
       if (!r) { r = { id: p.id, x: -999, y: -999, tx: -999, ty: -999, a: 0, ta: 0, walk: 0, v: '', car: 0, seen: 0 }; remotes.set(p.id, r); }
-      Object.assign(r, { name: p.name, skin: p.skin, job: p.job, admin: p.admin, wanted: p.wanted | 0, rk: p.rk || '', seat: p.seat || '' });
+      Object.assign(r, { name: p.name, skin: p.skin, job: p.job, admin: p.admin, wanted: p.wanted | 0, rk: p.rk || '', seat: p.seat || '', g: p.g || null, sp: p.sp || null });
     }
     for (const id of [...remotes.keys()]) if (!ids.has(id)) remotes.delete(id);
     // someone new arrived: send our position right away so they see us
@@ -1033,7 +1038,7 @@
     let r = remotes.get(s.i);
     if (!r) { r = { id: s.i, name: '…', skin: 0, job: 'none', x: s.x, y: s.y, tx: s.x, ty: s.y, a: s.a, ta: s.a, walk: 0 }; remotes.set(s.i, r); }
     if (r.x < -900 || Math.hypot(s.x - r.x, s.y - r.y) > 400) { r.x = s.x; r.y = s.y; r.a = s.a; }
-    r.tx = s.x; r.ty = s.y; r.ta = s.a; r.v = s.v || ''; r.sp = s.sp; r.s = s.s; r.w = s.w; r.car = s.c || 0; r.jail = s.j; r.cops = s.cp || 0; r.h = s.h || 0; r.tu = s.tu; r.seen = performance.now();
+    r.tx = s.x; r.ty = s.y; r.ta = s.a; r.v = s.v || ''; r.sp = s.sp; r.s = s.s; r.w = s.w; r.car = s.c || 0; r.jail = s.j; r.cops = s.cp || 0; r.h = s.h || 0; r.tu = s.tu; r.md = s.md || 0; r.seen = performance.now();
   };
   net.onChat = function (m) {
     if (!m || !m.m) return;
@@ -1045,6 +1050,7 @@
   };
   net.onEvent = function (e) {
     if (!e || !me) return;
+    if (LC.City.onEvent(e)) return;
     if (e.k === 'horn') { const f = focus(); const d = Math.hypot(e.x - f.x, e.y - f.y); if (d < 700) sfx.horn(0.1 * (1 - d / 700)); return; }
     if (e.k === 'alarm') {
       addChat(null, '🚨 بلاغ: سرقة في ' + e.place + '!', true);
@@ -1137,6 +1143,7 @@
     if (slow) {
       const rm = curRoom();
       if (rm) for (const s of rm.spots) if (dist(f, s) < s.r) { action = { label: s.label, fn: () => roomSpot(rm, s) }; break; }
+      if (!action) action = LC.City.action(f, inCar);
       if (!action) for (const pl of LC.places) if (dist(f, pl) < pl.r + (inCar ? 26 : 0)) { action = { label: pl.emoji + ' ' + pl.name, fn: () => openPlace(pl) }; break; }
       const h = myHouse();
       if (!action && me && me.house && h && dist(f, h) < 40) action = { label: '🏠 بيتي', fn: openHouse };
@@ -1165,12 +1172,12 @@
 
   // ---------------- places ----------------
   function openPlace(pl) {
-    if (pl.id === 'hall') return jobMenu();
-    if (pl.id === 'bank') return openSheet('🏦 البنك', bankNodes().concat(me.job === 'police' ? [] : [el('button', { class: 'btn big red', style: 'margin-top:10px', onclick: () => startRobbery('bank', pl) }, '💰 اسرق البنك (+4 ⭐)')]));
+    if (pl.id === 'hall') { jobMenu(); return $('sheet-body').append(...LC.City.hallExtra()); }
+    if (pl.id === 'bank') return openSheet('🏦 البنك', bankNodes().concat(me.job === 'police' ? [] : [el('button', { class: 'btn big red', style: 'margin-top:10px', onclick: () => startRobbery('bank', pl) }, '💰 اسرق البنك (+4 ⭐)')], LC.City.bankExtra()));
     if (pl.id === 'market' || pl.id === 'shop') return foodMenu(pl);
     if (pl.id === 'dealer') return dealerMenu();
-    if (pl.id === 'garage') return garageMenu();
-    if (pl.id === 'estate') return estateMenu();
+    if (pl.id === 'garage') { garageMenu(); return $('sheet-body').append(...LC.City.garageExtra()); }
+    if (pl.id === 'estate') return LC.City.estateMenu();
     if (pl.id === 'taxi') return workHere('taxi');
     if (pl.id === 'depot') return workHere('delivery');
     if (pl.id === 'police') return policeMenu();
@@ -1179,7 +1186,7 @@
     if (pl.id === 'busstation') return workHere('bus');
     if (pl.id === 'cleaning') return workHere('garbage');
     if (pl.id === 'fishmarket') return workHere('fisher');
-    if (pl.id === 'court') return courtMenu();
+    if (pl.id === 'court') { if (mission && mission.cs && mission.stage === 'case') return openCase(); courtMenu(); return $('sheet-body').append(...LC.City.courtExtra()); }
     if (pl.id === 'army') return openSheet('⭐ قيادة الجيش', armyNodes(true));
     if (pl.id === 'armory') return armoryMenu('ground');
     if (pl.id === 'airbase') return armoryMenu('air');
@@ -1221,7 +1228,7 @@
     openSheet(pl.emoji + ' ' + pl.name, [el('div', { class: 'list' },
       item({ em: '🍔', title: 'وجبة', sub: 'تشبعك +45', price: '$25', onClick: () => buy('food') }),
       item({ em: '🥤', title: 'مشروب بارد', sub: 'يرويك +45', price: '$10', onClick: () => buy('drink') }),
-      me.job === 'police' ? null : item({ em: '🔫', title: 'اسرق المحل', sub: 'فلوس سريعة… بس تصير مطلوب ⭐⭐ والشرطة تدورك', cls: 'dim', onClick: () => startRobbery('shop', pl) }))]);
+      me.job === 'police' ? null : item({ em: '🔫', title: 'اسرق المحل', sub: 'فلوس سريعة… بس تصير مطلوب ⭐⭐ والشرطة تدورك', cls: 'dim', onClick: () => startRobbery('shop', pl) }))].concat(pl.id === 'shop' ? LC.City.bizNodes(pl) : []));
   }
   function dealerMenu() {
     const list = el('div', { class: 'list' });
@@ -1359,11 +1366,11 @@
       w ? el('button', { class: 'btn big', onclick: () => { LC.Army.endWar(); net.send('e', { k: 'war_end', by: me.name }); toast('🏳️ أوقفت الحرب'); close(); } }, '🏳️ أوقف الحرب')
         : el('button', { class: 'btn big red', onclick: () => {
           const t0 = Date.now(), seed = (t0 % 100000) | 0, until = t0 + 6 * 60000;
-          LC.Army.startWar(seed, t0, until); net.send('e', { k: 'war', seed, t0, until, by: me.name });
+          LC.Army.startWar(seed, t0, until); net.send('e', { k: 'war', seed, t0, until, by: me.name }); net.rpc('rp_army_event', { p_kind: 'war' }).then(() => LC.City.load(true)).catch(() => {});
           addChat(null, '🚨 هجوم على المدينة! الجيش يتصدى', true); toast('🚨 بدأ الهجوم! خذ دبابة أو طيارة ودافع', 'bad', 5000); sfx.bad(); close();
         } }, '🚨 هجوم على المدينة (حرب 6 دقايق)'),
       el('div', { class: 'row2' },
-        el('button', { class: 'btn', onclick: () => { const t0 = Date.now(); LC.Army.startAirshow(t0); net.send('e', { k: 'airshow', t0 }); toast('✈️ بدأ العرض الجوي', 'good'); close(); } }, '✈️ عرض جوي'),
+        el('button', { class: 'btn', onclick: () => { const t0 = Date.now(); LC.Army.startAirshow(t0); net.send('e', { k: 'airshow', t0 }); net.rpc('rp_army_event', { p_kind: 'show' }).catch(() => {}); toast('✈️ بدأ العرض الجوي', 'good'); close(); } }, '✈️ عرض جوي'),
         el('button', { class: 'btn', onclick: () => { const f = focus(); net.send('e', { k: 'rally', x: Math.round(f.x), y: Math.round(f.y), by: me.name }); toast('📍 استدعيت الجنود لمكانك', 'good'); close(); } }, '📍 استدعِ الجنود')),
     ];
     const list = el('div', { class: 'list' });
@@ -1496,6 +1503,7 @@
       for (const amt of [100, 300, 1000]) row.append(item({ em: '📝', title: 'مخالفة', price: money(amt), cls: near ? '' : 'dim', onClick: () => police('fine', r, amt, near) }));
       row.append(item({ em: '🔒', title: r.wanted ? 'اقبض عليه — مطلوب ' + stars(r.wanted) : 'اقبض عليه (60 ثانية سجن)', sub: r.wanted ? 'مكافأة ' + money(100 + r.wanted * 150) : '', cls: near ? '' : 'dim', onClick: () => police('arrest', r, 0, near) }));
     }
+    for (const it of LC.City.playerItems(r)) row.append(it);
     if (me.is_admin) {
       row.append(item({ em: '🛡️', title: 'أدوات الأدمن', onClick: () => { closeSheet(); phoneShow('🛡️ ' + r.name, () => adminPlayerNodes(r)); } }));
     }
@@ -1534,6 +1542,7 @@
       el('div', { class: 'row2' }, dbl(10), dbl(30), dbl(60), dbl(0)),
       el('div', { class: 'note', style: 'font-weight:700;margin-top:10px' }, '👥 المتصلين الحين (' + others.length + ')'), list,
       el('button', { class: 'btn big', style: 'margin-top:8px', onclick: adminAll }, '📋 كل الحسابات (والمحظورين)'),
+      ...LC.City.adminNodes(),
     ];
   }
   function adminPlayerNodes(r) {
@@ -1649,6 +1658,7 @@
       app('💬', 'الدردشة', '#0e7490', () => { closePhone(); openChat(); }),
       app('🎁', 'اليومية', '#db2777', () => phoneShow('🎁 المكافأة اليومية', () => dailyNodes(true))),
       app('⚖️', 'المحكمة', '#78716c', () => phoneShow('⚖️ المحكمة', courtNodes)),
+      ...LC.City.apps(app),
       me.seat ? app(SEATS[me.seat].em, 'مكتبي', '#ca8a04', () => phoneShow(SEATS[me.seat].em + ' ' + SEATS[me.seat].title, me.seat === 'army_commander' ? commanderNodes : chiefNodes)) : null,
       me.job === 'army' || me.is_admin ? app('🪖', 'الجيش', '#4b5320', () => phoneShow('⭐ الجيش', () => armyNodes(false))) : null,
       me.job === 'police' ? app('🚨', 'المطلوبين', '#dc2626', () => phoneShow('🚨 المطلوبين', wantedNodes)) : null,
@@ -1842,6 +1852,7 @@
       for (const pl of LC.places) if (vis(pl.x, pl.y, 40)) drawMarker(pl.x, pl.y, pl.id === 'shop' ? '#f472b6' : '#facc15', t, pl.r - 6);
       const h = myHouse();
       if (me && me.house && h && vis(h.x, h.y, 40)) { drawMarker(h.x, h.y, '#22c55e', t, 24); label('🏠 بيتي', h.x, h.y - 34, '#bbf7d0'); }
+      LC.City.drawWorld(ctx, t, vis, label);
       if (mission && mission.target && !needVehicle()) drawMarker(mission.target.x, mission.target.y, '#f97316', t, 46);
       if (waypoint) drawMarker(waypoint.x, waypoint.y, '#38bdf8', t, 30);
       if (mission && mission.target && (mission.stage === 'pick' || mission.stage === 'call' || mission.stage === 'treat')) {
@@ -1879,12 +1890,13 @@
       for (const r of remotes.values()) {
         if (r.car && !r.v && vis(r.car[1], r.car[2], 40)) LC.drawCar(ctx, r.car[1], r.car[2], r.car[3], r.car[0], {});
         if (!vis(r.x, r.y, 60)) continue;
-        if (r.v) LC.drawCar(ctx, r.x, r.y, r.a, r.v, { siren: r.s, t, alt: r.h || 0, turret: r.tu });
+        if (r.v) LC.drawCar(ctx, r.x, r.y, r.a, r.v, Object.assign({ siren: r.s, t, alt: r.h || 0, turret: r.tu }, LC.City.look(r.v, r.md)));
         else LC.drawPerson(ctx, r.x, r.y, r.a, r.skin, r.walk, r.job);
       }
       // me
-      if (myCar && !inCar) LC.drawCar(ctx, myCar.x, myCar.y, myCar.a, myCar.type, { dmg: myCar.dmg, t });
-      if (inCar) LC.drawCar(ctx, myCar.x, myCar.y, myCar.a, myCar.type, { brake: myCar.brake, siren, t, dmg: myCar.dmg, alt: myCar.alt, turret: myCar.turret, boost: myCar.v > 300 });
+      const myLook = myCar ? LC.City.look(myCar.type, LC.City.myMd(myCar.type)) : {};
+      if (myCar && !inCar) LC.drawCar(ctx, myCar.x, myCar.y, myCar.a, myCar.type, Object.assign({ dmg: myCar.dmg, t }, myLook));
+      if (inCar) LC.drawCar(ctx, myCar.x, myCar.y, myCar.a, myCar.type, Object.assign({ brake: myCar.brake, siren, t, dmg: myCar.dmg, alt: myCar.alt, turret: myCar.turret, boost: myCar.v > 300 }, myLook));
       else LC.drawPerson(ctx, player.x, player.y, player.a, me.skin, player.walk, me.job);
     }
 
@@ -1930,7 +1942,11 @@
         if (r.seat && SEATS[r.seat]) label(SEATS[r.seat].em + ' ' + SEATS[r.seat].title, r.x, r.y - (r.v ? 50 : 40), '#fde047', 10);
         label(j.emoji + ' ' + r.name + (r.admin ? ' 🛡️' : '') + (r.wanted ? ' ' + stars(r.wanted) : ''), r.x, r.y - (r.v ? 34 : 24), r.wanted ? '#fca5a5' : r.job === 'police' ? '#93c5fd' : '#fff');
         if (r.bubble && now - r.bubbleT < 6000) bubble(r.bubble, r.x, r.y - (r.v ? 44 : 34));
+        const tg = LC.City.tag(r.id, r.g, r.sp);
+        if (tg) label(tg.text, r.x, r.y + (r.v ? 32 : 24), tg.color, 10);
       }
+      const mtg = LC.City.tag(me.id, me.gang, me.spouse);
+      if (mtg) label(mtg.text, player.x, player.y + (inCar ? 32 : 24), mtg.color, 10);
       label((JOBS[me.job] || JOBS.none).emoji + ' ' + me.name + (me.wanted ? ' ' + stars(me.wanted) : ''), player.x, player.y - (inCar ? 34 : 24), '#bbf7d0');
       if (player.bubble && now - player.bubbleT < 6000) bubble(player.bubble, player.x, player.y - (inCar ? 44 : 34));
       for (const pl of LC.places) if (vis(pl.x, pl.y, 60) && pl.id !== 'shop') label(pl.emoji + ' ' + pl.name, pl.x, pl.y + pl.r + 6, '#fde68a', 13);
@@ -1948,8 +1964,10 @@
           ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-8, -10); ctx.lineTo(-3, 0); ctx.lineTo(-8, 10); ctx.closePath(); ctx.fill(); ctx.stroke();
           ctx.restore();
           if (tgt === waypoint && !mission) label('📍 ' + (waypoint.label || '') + ' ' + Math.round(d / 10) + 'م', f2.x, f2.y + 40, '#bae6fd');
-        } else if (tgt === waypoint) { waypoint = null; toast('📍 وصلت'); }
+        } else if (tgt === waypoint && !LC.City.racing()) { waypoint = null; toast('📍 وصلت'); }
       }
+      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+      LC.City.drawScreen(ctx, VW, VH, t, !!vroom);
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
@@ -1977,6 +1995,7 @@
       mctx.beginPath(); mctx.arc(x, y, 5, 0, 7); mctx.fill(); mctx.stroke();
     }
     if (myCar && !inCar) { const [x, y] = pt(myCar.x, myCar.y); mctx.fillText('🚗', x, y); }
+    LC.City.drawMinimap(mctx, pt);
     const a = inCar ? myCar.a : player.a;
     mctx.translate(S / 2, S / 2); mctx.rotate(a);
     mctx.fillStyle = '#fff'; mctx.strokeStyle = '#0f172a'; mctx.lineWidth = 1.5;
@@ -2284,6 +2303,7 @@
       updateNpcs(dt);
       LC.Life.update(Date.now(), dt, focus().x, focus().y);
       LC.Army.update(dt, Date.now(), focus().x, focus().y);
+      LC.City.update(dt);
       fireCd = Math.max(0, fireCd - dt);
       if (firing) fireWeapon();
       if (warKills > 0 && !payBusy && Date.now() - lastPay > 12600) payWar();
@@ -2297,7 +2317,7 @@
         slowTick = 0;
         renderHud(); renderMission(); renderMinimap(); manageCops();
         const sec = Math.max(0, Math.round((salaryAt - Date.now()) / 1000));
-        $('salary').textContent = '🕐 ' + clockText() + ' · 💵 راتبك بعد ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') + (doubleUntil > Date.now() ? ' · 💰×2' : '');
+        $('salary').textContent = '🕐 ' + clockText() + ' · ' + LC.City.weather().em + ' · 💵 راتبك بعد ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') + (doubleUntil > Date.now() ? ' · 💰×2' : '');
         if (me.wanted > 0 && Date.now() > wantedUntil) { me.wanted = 0; net.updatePresence(me); toast('😮‍💨 الشرطة نستك، ما عدت مطلوب', 'good'); }
         if (sec <= 0 && !salaryBusy) paySalary();
         const jb2 = $('jailbar');
@@ -2403,6 +2423,11 @@
     $('hud').classList.remove('hidden');
     kickBase = p.kicked_at || 0;
     setMe(p);
+    LC.City.init({
+      me: () => me, setMe, net, toast, fail, sfx, el, item, openSheet, closeSheet, phoneShow, closePhone, money, focus, addChat, drawMarker, remotes, refreshMe, openHouse,
+      setWaypoint: (x, y, label) => { waypoint = { x, y, label }; }, clearWaypoint: () => { waypoint = null; },
+      shake: (s) => { cam.shake = Math.max(cam.shake, s); }, zoom: () => cam.z, myCar: () => myCar, inCar: () => inCar, playing: () => mode === 'play',
+    });
     const saved = JSON.parse(localStorage.getItem('lc_pos2') || 'null');
     const h = myHouse();
     let spawn = saved && !LC.hits(saved.x, saved.y, 9) ? saved : me.house ? h : { x: LC.placeById.hall.x + (rand() - 0.5) * 80, y: LC.placeById.hall.y + 40 };

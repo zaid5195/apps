@@ -37,6 +37,22 @@
     not_jailed: 'هذا اللاعب مو في السجن',
     commander_only: '⭐ قائد الجيش يعيّنه الأدمن بس',
     need_hire: '🎖️ لازم رئيس القسم يوظفك أول، كلّمه أو انتظر عرض توظيف',
+    not_running: '🗳️ الترشيح مقفل الحين',
+    not_voting: '🗳️ التصويت ما بدأ أو خلص',
+    need_exp: '💼 لازم تشتغل أكثر أول (خلّص مهمات أكثر)',
+    voted: '✅ صوّتت قبل',
+    not_mayor: '🏛️ هذا لرئيس البلدية بس',
+    max_props: '🏘️ وصلت الحد: 6 أملاك',
+    owned_other: '🏷️ أحد اشتراه قبلك!',
+    not_owner: 'هذا مو ملكك',
+    lawful_job: '👮 الشرطة والجيش والقضاة ما يدخلون عصابات',
+    not_leader: '👑 هذا لزعيم العصابة بس',
+    gang_full: '👥 العدد مكتمل',
+    no_gang: 'ما عندك عصابة',
+    heist_cooldown: '🏦 الخزنة الكبيرة تتعبّى، جرّب بعدين',
+    heist_closed: '💣 ما فيه سرقة تقدر تدخلها الحين',
+    too_late: '⏰ فات الوقت',
+    married: '💍 واحد منكم متزوج',
   };
   LC.errorText = function (e) {
     const m = (e && (e.message || e.code || String(e))) || '';
@@ -99,6 +115,16 @@
         if (error) return { reply: null, reason: 'net' };
         return data || { reply: null, reason: 'net' };
       },
+      async rpc0(name, args) {
+        const { data, error } = await sb.rpc(name, args || {});
+        if (error) throw error;
+        return data;
+      },
+      async cityNews() {
+        const { data, error } = await sb.functions.invoke('npc-chat', { body: { token: token(), mode: 'news' } });
+        if (error) throw error;
+        return data;
+      },
       async news() {
         const { data, error } = await sb.rpc('rp_news');
         if (error) throw error;
@@ -124,7 +150,7 @@
         });
       },
       presence() {
-        return { id: me.id, name: me.name, skin: me.skin, job: me.job, admin: !!me.is_admin, wanted: me.wanted || 0, rk: me.rankTitle || '', seat: me.seat || '' };
+        return { id: me.id, name: me.name, skin: me.skin, job: me.job, admin: !!me.is_admin, wanted: me.wanted || 0, rk: me.rankTitle || '', seat: me.seat || '', g: me.gang || 0, sp: me.spouse || '' };
       },
       updatePresence(profile) {
         me = profile;
@@ -156,6 +182,7 @@
         daily_ready: p.last_daily !== today(), daily_streak: p.last_daily === today() || p.last_daily === today(-1) ? p.daily_streak : 0,
         double_for: Math.max(0, Math.round((db.double || 0) - now())), kicked_at: 0,
         xp: p.xp || {}, seat: db.seat === p.id ? db.seatName : null, trial_asked: !!p.trial_asked && p.jailed_until > now(),
+        ...(LC.mockProf ? LC.mockProf(db) : {}),
       };
     };
     const fail = (code) => { throw new Error(code); };
@@ -254,7 +281,8 @@
       onPlayers: null, onState: null, onChat: null, onEvent: null, onStatus: null,
       async rpc(name, args) {
         await new Promise((r) => setTimeout(r, 60));
-        const out = fns[name](Object.assign({ p_token: token() }, args || {}));
+        const f = fns[name] || ((a) => LC.mockFns[name](a, db, prof, fail));
+        const out = f(Object.assign({ p_token: token() }, args || {}));
         save();
         return JSON.parse(JSON.stringify(out));
       },
@@ -263,6 +291,8 @@
         if (/key|مفتاح/.test(message)) return { reply: null, reason: 'no_key' };
         return { reply: 'هلا ' + (db.me ? db.me.name : '') + '! أنا ' + npc.name + '، ' + npc.title + '. قلت: «' + message.slice(0, 30) + '»؟ والله سؤال حلو 😄' };
       },
+      async rpc0(name, args) { return net.rpc(name, args); },
+      async cityNews() { await new Promise((r) => setTimeout(r, 400)); return { at: Math.floor(Date.now() / 1000), txt: 'مساء الخير يا أهل مدينة الحياة! معكم نشرة الأخبار. الانتخابات على الأبواب والمرشحين يتنافسون، وعصابة الصقور مسيطرة على حي الوسط. والجو اليوم ' + LC.City.weather().name + '. تابعونا!' }; },
       async seats() { return [{ seat: 'police_chief', name: db.seat === (db.me && db.me.id) && db.seatName === 'police_chief' ? db.me.name : 'سلطان', away: false }, { seat: 'hospital_director', name: db.seat === (db.me && db.me.id) && db.seatName === 'hospital_director' ? db.me.name : null }, { seat: 'army_commander', name: db.seat === (db.me && db.me.id) && db.seatName === 'army_commander' ? db.me.name : null }]; },
       async news() { return Object.assign({ txt: null, by: null, at: 0 }, db.news || {}, { double_for: Math.max(0, Math.round((db.double || 0) - now())) }); },
       async top() {
