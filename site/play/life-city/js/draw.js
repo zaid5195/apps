@@ -18,7 +18,7 @@
     { shirt: '#65a30d', skin: '#ffdbac', head: 2, hair: '#b91c1c' },
     { shirt: '#be123c', skin: '#c68642', head: 4, hair: '#b91c1c' },
   ];
-  const UNIFORM = { police: '#1e3a8a', medic: '#f8fafc', taxi: null, delivery: '#c2410c', fire: '#7f1d1d', garbage: '#f97316', bus: '#1e40af', mechanic: '#475569', fisher: '#0e7490' };
+  const UNIFORM = { police: '#1e3a8a', medic: '#f8fafc', taxi: null, delivery: '#c2410c', fire: '#7f1d1d', garbage: '#f97316', bus: '#1e40af', mechanic: '#475569', fisher: '#0e7490', judge: '#111827', lawyer: '#334155' };
 
   LC.drawPerson = function (c, x, y, a, skinIdx, walk, job) {
     const s = LC.SKINS[(skinIdx | 0) % LC.SKINS.length];

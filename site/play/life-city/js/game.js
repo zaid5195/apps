@@ -61,7 +61,34 @@
     garbage: { name: 'عامل نظافة', emoji: '🧹', desc: 'اجمع الزبالة من الحاويات وفرّغها بالشركة. راتب 200$.', place: 'cleaning', gov: true },
     mechanic: { name: 'ميكانيكي', emoji: '🔧', desc: 'صلّح السيارات الخربانة بالشوارع بسيارة السحب.', place: 'garage' },
     fisher: { name: 'صياد', emoji: '🎣', desc: 'صِد السمك من أرصفة البحر وبيعه بسوق السمك.', place: 'fishmarket' },
+    lawyer: { name: 'محامي', emoji: '💼', desc: 'دافع عن المتهمين في المحكمة: اقرأ الملف واختر خطة الدفاع الصح. راتب 200$.', place: 'court' },
+    judge: { name: 'قاضي', emoji: '⚖️', desc: 'احكم في القضايا بالعدل، وفي قضايا اللاعبين المسجونين. راتب 350$. يحتاج رتبة «محامي أول».', place: 'court', gov: true },
   };
+  const RANKS = {
+    police: ['شرطي', 'عريف', 'رقيب', 'ملازم', 'نقيب'],
+    medic: ['مسعف متدرب', 'مسعف', 'مسعف أول', 'طبيب طوارئ', 'استشاري'],
+    lawyer: ['محامي متدرب', 'محامي', 'محامي أول', 'مستشار قانوني', 'كبير المحامين'],
+    judge: ['قاضي متدرب', 'قاضي', 'قاضي أول', 'رئيس محكمة', 'قاضي القضاة'],
+    fire: ['إطفائي متدرب', 'إطفائي', 'رقيب إطفاء', 'ملازم إطفاء', 'قائد الإطفاء'],
+    taxi: ['سواق جديد', 'سواق', 'سواق محترف', 'سواق VIP', 'أسطورة التاكسي'],
+    fisher: ['صياد مبتدئ', 'صياد', 'صياد ماهر', 'ريّس قارب', 'شيخ الصيادين'],
+    mechanic: ['صبي ورشة', 'ميكانيكي', 'ميكانيكي أول', 'خبير محركات', 'معلّم الورشة'],
+    default: ['متدرب', 'موظف', 'موظف أول', 'خبير', 'أسطورة'],
+  };
+  const LV = [0, 10, 30, 60, 100];
+  const SEATS = { police_chief: { title: 'رئيس مركز الشرطة', job: 'police', em: '🎖️' }, hospital_director: { title: 'مدير المستشفى', job: 'medic', em: '🏥' } };
+  function rankOf(job, p) {
+    const xp = ((p || me).xp || {})[job] || 0;
+    let l = 0;
+    while (l < 4 && xp >= LV[l + 1]) l++;
+    return { l, xp, next: LV[l + 1], title: (RANKS[job] || RANKS.default)[l] };
+  }
+  function titleOf(p) {
+    if (p.seat && SEATS[p.seat]) return SEATS[p.seat].em + ' ' + SEATS[p.seat].title;
+    if (!p.job || p.job === 'none') return JOBS.none.name;
+    const t = rankOf(p.job, p).title;
+    return JOBS[p.job].name === t ? t : JOBS[p.job].name + ' · ' + t;
+  }
   JOBS.police.gov = true;
 
   // ---------------- sound (generated, no files) ----------------
@@ -466,6 +493,133 @@
   // ---------------- jobs ----------------
   function setMission(m) { mission = m; renderMission(); }
 
+  // ---------------- court ----------------
+  function explainCase(cs) {
+    return cs.kind === 'guilty' ? 'الأدلة كانت ضده وكان مذنب.' : cs.kind === 'alibi' ? 'كان عنده حجة غياب: ما كان في المكان.' : 'الأدلة كان فيها غلط واضح.';
+  }
+  function openCase() {
+    const m = mission;
+    if (!m || !m.cs) return;
+    const cs = m.cs;
+    const facts = el('div', { class: 'list' });
+    cs.facts.forEach((f, i) => facts.append(el('div', { class: 'fact' }, (i + 1) + '. ' + f)));
+    const nodes = [
+      el('div', { class: 'npcsay' }, '📁 القضية رقم ' + cs.no + ': ' + cs.name + ' — متهم بـ«' + cs.charge + '»'),
+      el('div', { class: 'note' }, '🗣️ المتهم يقول: «' + cs.says + '»'),
+      el('div', { class: 'note', style: 'font-weight:700' }, '🔎 الأدلة والشهود:'), facts,
+    ];
+    if (m.job === 'judge') {
+      const decide = (guilty) => {
+        closeSheet();
+        const right = guilty === (cs.kind === 'guilty');
+        m.stage = 'wait';
+        toast(right ? '✅ حكم عادل! ' + explainCase(cs) : '❌ الحكم كان غلط… ' + explainCase(cs), right ? 'good' : 'bad', 5000);
+        addChat(null, '⚖️ حكمت المحكمة على ' + cs.name + ' بـ' + (guilty ? 'الإدانة' : 'البراءة'), true);
+        finishTrip(right ? 2000 : 0);
+      };
+      nodes.push(el('div', { class: 'row2' },
+        el('button', { class: 'btn big green', onclick: () => decide(false) }, '🕊️ بريء'),
+        el('button', { class: 'btn big red', onclick: () => decide(true) }, '🔨 مذنب')));
+    } else {
+      const plan = (k) => { closeSheet(); m.pick = k; m.stage = 'plead'; m.hold = 0; toast('🗣️ بدأت المرافعة، خلك عند المحكمة', 'good'); };
+      nodes.push(el('div', { class: 'note', style: 'font-weight:700' }, '💼 اختر خطة الدفاع:'), el('div', { class: 'list' },
+        item({ em: '🕐', title: 'حجة غياب', sub: 'موكّلي كان في مكان ثاني وقت الحادث', onClick: () => plan('alibi') }),
+        item({ em: '🔍', title: 'الأدلة فيها غلط', sub: 'أثبت إن الدليل ما يخص موكّلي', onClick: () => plan('flaw') }),
+        item({ em: '🙏', title: 'اعتراف وتخفيف', sub: 'الأدلة قوية… نطلب حكم مخفف', onClick: () => plan('guilty') })));
+    }
+    openSheet(m.job === 'judge' ? '⚖️ جلسة المحكمة' : '💼 ملف الموكّل', nodes);
+  }
+  function courtMenu() {
+    if (mission && mission.cs && mission.stage === 'case') return openCase();
+    const nodes = [el('div', { class: 'note' }, 'هنا تنعقد الجلسات. المحامي يدافع، والقاضي يحكم. والمسجون يقدر يطلب محاكمة من الجوال ← ⚖️ المحكمة.')];
+    nodes.push(el('div', { class: 'list' },
+      item({ em: '💼', title: 'اشتغل محامي', sub: 'أجر حسب نجاحك في القضايا', onClick: () => workHere('lawyer') }),
+      item({ em: '⚖️', title: 'اشتغل قاضي', sub: 'يحتاج رتبة «محامي أول» (30 قضية محاماة)', onClick: () => workHere('judge') }),
+      item({ em: '📋', title: 'القضايا والمحاكمات', onClick: () => { closeSheet(); phoneShow('⚖️ المحكمة', courtNodes); } })));
+    openSheet('⚖️ المحكمة', nodes);
+  }
+  function judgeOnline() { for (const r of remotes.values()) if (r.job === 'judge' && !r.jail) return true; return false; }
+  function courtNodes() {
+    const nodes = [];
+    if (jailed()) {
+      if (me.trial_asked) nodes.push(el('div', { class: 'note', style: 'font-weight:700' }, '⏳ طلبك عند القاضي، انتظر الحكم.'));
+      else nodes.push(el('div', { class: 'note' }, 'تقدر تطلب محاكمة مرة وحدة في كل سجنة. إذا فيه قاضي متصل يحكم فيك، وإذا ما فيه يحكم القاضي الآلي.'),
+        el('button', { class: 'btn big blue', onclick: async () => {
+          try {
+            if (judgeOnline()) { setMe(await net.rpc('rp_request_trial')); net.send('e', { k: 'trial', by: me.name }); toast('⚖️ طلبك وصل للقاضي', 'good'); }
+            else {
+              const r = await net.rpc('rp_ai_trial'); setMe(r.me);
+              toast(r.free ? '⚖️ القاضي الآلي حكم ببراءتك! 🎉' : '⚖️ الحكم: مذنب… كمّل مدتك', r.free ? 'good' : 'bad', 5000);
+              addChat(null, '⚖️ ' + me.name + ': ' + (r.free ? 'براءة' : 'إدانة'), true);
+            }
+            closePhone();
+          } catch (e) { fail(e); }
+        } }, '⚖️ اطلب محاكمة'));
+    }
+    if (me.job === 'judge') {
+      const list = el('div', { class: 'list' }, el('div', { class: 'note' }, '⏳ نجيب القضايا…'));
+      nodes.push(el('div', { class: 'note', style: 'font-weight:700' }, '👥 قضايا اللاعبين المسجونين:'), list);
+      net.rpc('rp_trials').then((rows) => {
+        list.innerHTML = '';
+        if (!rows.length) list.append(el('div', { class: 'note' }, 'ما فيه أحد طالب محاكمة الحين.'));
+        for (const t of rows) {
+          const v = async (free) => {
+            try { setMe(await net.rpc('rp_verdict', { p_to: t.id, p_free: free })); net.send('e', { k: 'verdict', to: t.id, free, by: me.name }); sfx.cash(); toast('⚖️ حكمت: ' + (free ? 'براءة' : 'إدانة') + ' (+$150)', 'good'); addChat(null, '⚖️ القاضي ' + me.name + ' حكم على ' + t.name + ' بـ' + (free ? 'البراءة' : 'الإدانة'), true); phoneShow('⚖️ المحكمة', courtNodes, false); } catch (e) { fail(e); }
+          };
+          list.append(el('div', { class: 'item' }, el('b', null, '🔒 ' + t.name + ' — باقي ' + t.jailed_for + ' ث'), el('div', { class: 'row2' }, el('button', { class: 'btn green', onclick: () => v(true) }, '🕊️ بريء'), el('button', { class: 'btn red', onclick: () => v(false) }, '🔨 مذنب (+60ث)'))));
+        }
+      }).catch((e) => { list.innerHTML = ''; list.append(el('div', { class: 'note' }, LC.errorText(e))); });
+      if (mission && mission.cs && mission.stage === 'case') nodes.push(el('button', { class: 'btn big', onclick: () => { closePhone(); openCase(); } }, '📁 ملف قضيتك الحالية'));
+    }
+    if (!nodes.length) nodes.push(el('div', { class: 'note' }, 'ما عندك شي في المحكمة. تبي تصير محامي أو قاضي؟ روح ⚖️ المحكمة.'),
+      el('button', { class: 'btn big blue', onclick: () => { const p = LC.placeById.court; waypoint = { x: p.x, y: p.y, label: 'المحكمة' }; closePhone(); } }, '📍 دلّني على المحكمة'));
+    return nodes;
+  }
+
+  // ---------------- leadership seats ----------------
+  function seatSection(box) {
+    const job = me.job, seat = Object.keys(SEATS).find((k) => SEATS[k].job === job);
+    if (!seat) return;
+    box.append(el('div', { class: 'note' }, '⏳'));
+    (net.seats ? net.seats() : Promise.resolve([])).then((rows) => {
+      box.innerHTML = '';
+      const row = rows.find((x) => x.seat === seat) || {};
+      const mine = me.seat === seat;
+      box.append(el('div', { class: 'note', style: 'font-weight:700' }, SEATS[seat].em + ' ' + SEATS[seat].title + ': ' + (row.name ? row.name + (row.away ? ' (غايب)' : '') : 'المنصب فاضي!')));
+      if (mine) box.append(el('button', { class: 'btn red', onclick: async () => { try { setMe(await net.rpc('rp_leave_seat')); toast('استقلت من المنصب'); closePhone(); } catch (e) { fail(e); } } }, 'استقالة من المنصب'));
+      else if (rankOf(job).l >= 3) box.append(el('button', { class: 'btn big green', onclick: async () => {
+        try { setMe(await net.rpc('rp_claim_seat', { p_seat: seat })); toast('🎖️ مبروك! صرت ' + SEATS[seat].title, 'good', 5000); sfx.cash(); addChat(null, '🎖️ ' + me.name + ' صار ' + SEATS[seat].title, true); net.send('e', { k: 'dept', job: 'all', by: 'المدينة', msg: me.name + ' صار ' + SEATS[seat].title + ' 🎖️' }); closePhone(); } catch (e) { fail(e); }
+      } }, '🎖️ ترشّح للمنصب'));
+      else box.append(el('div', { class: 'note' }, 'توصل للمنصب من رتبة «' + (RANKS[job] || RANKS.default)[3] + '» (60 مهمة). المنصب يعطيك راتب أعلى وصلاحيات.'));
+    }).catch(() => { box.innerHTML = ''; });
+  }
+  function chiefNodes() {
+    const isChief = me.seat === 'police_chief';
+    const inp = el('input', { class: 'field', maxlength: '100', placeholder: isChief ? 'تعميم لكل الشرطة…' : 'تعميم لكل المسعفين…' });
+    const nodes = [
+      el('div', { class: 'note' }, isChief ? 'أنت المسؤول عن أمن المدينة: تصدر أوامر قبض، تعفو، وتفرج عن المسجونين. وتاخذ 25$ على كل قبض يسويه شرطي.' : 'أنت مدير المستشفى: تاخذ 15$ على كل مهمة يسويها أي مسعف، وتقدر توجه المسعفين.'),
+      inp,
+      el('button', { class: 'btn big blue', onclick: () => { const t = inp.value.trim(); if (!t) return; net.send('e', { k: 'dept', job: isChief ? 'police' : 'medic', by: me.name, msg: t }); inp.value = ''; toast('📢 انرسل التعميم', 'good'); } }, '📢 أرسل تعميم'),
+    ];
+    if (isChief) {
+      const list = el('div', { class: 'list' });
+      const others = [...remotes.values()].filter((r) => r.name && r.name !== '…' && r.job !== 'police');
+      if (!others.length) list.append(el('div', { class: 'note' }, 'ما فيه مواطنين متصلين الحين.'));
+      const order = async (r, kind, st, msg) => {
+        try { setMe(await net.rpc('rp_chief_order', { p_to: r.id, p_kind: kind, p_stars: st })); net.send('e', { k: 'admin', to: r.id, msg }); toast('✅ تم تنفيذ الأمر', 'good'); } catch (e) { fail(e); }
+      };
+      for (const r of others) {
+        list.append(el('div', { class: 'item' }, el('b', null, (JOBS[r.job] || JOBS.none).emoji + ' ' + r.name + (r.wanted ? ' ' + stars(r.wanted) : '') + (r.jail ? ' 🔒' : '')),
+          el('div', { class: 'row2' },
+            el('button', { class: 'btn red', onclick: () => order(r, 'warrant', 3, '🎖️ رئيس الشرطة أصدر أمر قبض عليك! ⭐⭐⭐') }, '⭐⭐⭐ قبض'),
+            el('button', { class: 'btn green', onclick: () => order(r, 'warrant', 0, '🎖️ رئيس الشرطة عفا عنك') }, '✨ عفو'),
+            el('button', { class: 'btn', onclick: () => order(r, 'release', 0, '🎖️ رئيس الشرطة أفرج عنك') }, '🔓 إفراج'))));
+      }
+      nodes.push(el('div', { class: 'note', style: 'font-weight:700;margin-top:8px' }, '👥 المواطنين:'), list);
+    }
+    return nodes;
+  }
+
   // ---------------- crime ----------------
   function startRobbery(kind, pl) {
     if (me.job === 'police') return toast('أنت شرطي! 👮 ما تسرق', 'bad');
@@ -517,6 +671,7 @@
       setMission({ job: 'garbage', stage: 'bin', bins, i: 0, target: bins[0], hold: 0, route: 0, last: { x: f.x, y: f.y } });
     }
     else if (me.job === 'mechanic') setMission({ job: 'mechanic', stage: 'broken', target: LC.randomSidewalk(rand, f.x, f.y, 600), hold: 0, from: { x: f.x, y: f.y }, color: ['#ef4444', '#3b82f6', '#eab308', '#a855f7', '#10b981'][(rand() * 5) | 0] });
+    else if (me.job === 'judge' || me.job === 'lawyer') setMission({ job: me.job, stage: 'go', target: LC.placeById.court, cs: LC.makeCase(rand) });
     else if (me.job === 'fisher') { const pr = LC.piers[(rand() * LC.piers.length) | 0]; setMission({ job: 'fisher', stage: 'pier', target: { x: pr.x, y: pr.y, a: pr.a }, hold: 0, fish: 0 }); }
   }
   function needVehicle() {
@@ -546,6 +701,9 @@
     else if (m.stage === 'broken') t = m.hold > 0 ? '🔧 جاري التصليح… ' + Math.ceil(3 - m.hold) + ' ث' : '🚗 سيارة خربانة تحتاج تصليح';
     else if (m.stage === 'pier') t = m.hold > 0 ? '🎣 تصطاد… ' + Math.ceil(6 - m.hold) + ' ث' : '🎣 روح لرصيف الصيد على البحر (مشي)';
     else if (m.stage === 'sell') t = '🐟 معك ' + m.fish + ' سمكات، بعهم بسوق السمك';
+    else if (m.stage === 'go') t = m.job === 'judge' ? '⚖️ عندك جلسة: روح المحكمة' : '💼 موكّلك ينتظرك في المحكمة';
+    else if (m.stage === 'case') t = m.job === 'judge' ? '⚖️ افتح ملف القضية من باب المحكمة واحكم' : '💼 افتح ملف موكّلك من باب المحكمة';
+    else if (m.stage === 'plead') t = '🗣️ تترافع قدام القاضي… ' + Math.max(0, Math.ceil(4 - m.hold)) + ' ث';
     const f = focus();
     if (m.target && !needVehicle() && m.stage !== 'treat' && !(m.hold > 0)) t += ' — ' + Math.round(dist(f, m.target) / 10) + 'م';
     box.textContent = t; box.classList.remove('hidden');
@@ -594,6 +752,11 @@
       else m.hold = 0;
     }
     else if (m.stage === 'sell' && dist(focus(), m.target) < 100) finishTrip(dist(m.from, m.target) + m.fish * 300);
+    else if (m.stage === 'go' && dist(focus(), m.target) < 90 && (!inCar || Math.abs(myCar.v) < 40)) { m.stage = 'case'; openCase(); }
+    else if (m.stage === 'plead') {
+      if (dist(focus(), m.target) < 120) { m.hold += dt; if (m.hold >= 4) { m.stage = 'wait'; const win = m.pick === m.cs.kind; toast(win ? '🏆 كسبت القضية! ' + m.cs.name + ' يشكرك' : '😞 خسرت القضية… ' + explainCase(m.cs), win ? 'good' : 'bad', 5000); finishTrip(win ? 2000 : 300); } }
+      else m.hold = 0;
+    }
   }
   async function finishTrip(d) {
     if (payBusy) return;
@@ -608,6 +771,7 @@
       setMe(r.me);
       toast('+' + money(r.pay) + '  ' + JOBS[job].emoji, 'money');
       sfx.cash();
+      if (r.level_up) setTimeout(() => { toast('🎉 ترقية! صرت «' + rankOf(job).title + '» — راتبك وأجرك زادوا', 'good', 5000); sfx.cash(); addChat(null, '🎖️ ' + me.name + ' ترقّى إلى ' + rankOf(job).title, true); }, 900);
     } catch (e) { fail(e); }
     payBusy = false;
     if (me.job === job) setTimeout(startMission, 1200); else setMission(null);
@@ -629,7 +793,8 @@
   // ---------------- profile ----------------
   function setMe(p) {
     const jobChanged = me && me.job !== p.job;
-    const wantedChanged = me && (me.wanted || 0) !== (p.wanted || 0);
+    const wantedChanged = me && ((me.wanted || 0) !== (p.wanted || 0) || me.rankTitle !== titleOf(p));
+    p.rankTitle = titleOf(p);
     if (kickBase != null && p.kicked_at > kickBase) return kicked();
     me = p;
     wantedUntil = p.wanted > 0 ? Date.now() + p.wanted_for * 1000 : 0;
@@ -659,7 +824,7 @@
     if (!me) return;
     $('money').textContent = money(me.money);
     const j = JOBS[me.job] || JOBS.none;
-    $('jobline').textContent = j.emoji + ' ' + me.name + ' · ' + j.name + (me.wanted > 0 ? ' ' + stars(me.wanted) : '');
+    $('jobline').textContent = j.emoji + ' ' + me.name + ' · ' + me.rankTitle + (me.wanted > 0 ? ' ' + stars(me.wanted) : '');
     $('hunger').style.transform = 'scaleX(' + clamp(needs.hunger / 100, 0, 1) + ')';
     $('thirst').style.transform = 'scaleX(' + clamp(needs.thirst / 100, 0, 1) + ')';
     $('hunger').style.background = needs.hunger < 25 ? '#ef4444' : '#f59e0b';
@@ -691,7 +856,7 @@
       if (me && p.id === me.id) continue;
       let r = remotes.get(p.id);
       if (!r) { r = { id: p.id, x: -999, y: -999, tx: -999, ty: -999, a: 0, ta: 0, walk: 0, v: '', car: 0, seen: 0 }; remotes.set(p.id, r); }
-      Object.assign(r, { name: p.name, skin: p.skin, job: p.job, admin: p.admin, wanted: p.wanted | 0 });
+      Object.assign(r, { name: p.name, skin: p.skin, job: p.job, admin: p.admin, wanted: p.wanted | 0, rk: p.rk || '', seat: p.seat || '' });
     }
     for (const id of [...remotes.keys()]) if (!ids.has(id)) remotes.delete(id);
     // someone new arrived: send our position right away so they see us
@@ -724,11 +889,14 @@
       return;
     }
     if (e.k === 'news') { checkNews(true); return; }
+    if (e.k === 'trial') { if (me.job === 'judge') { toast('⚖️ ' + e.by + ' طلب محاكمة! افتح الجوال ← المحكمة', 'good', 5000); sfx.chat(); } return; }
+    if (e.k === 'dept') { if (e.job === 'all' || me.job === e.job) { toast('📢 ' + e.by + ': ' + String(e.msg).slice(0, 100), 'good', 6000); sfx.chat(); } return; }
     if (e.to !== me.id) return;
     if (e.msg) toast(String(e.msg).slice(0, 80), 'bad', 4000);
     if (e.k === 'pay') { toast('💸 ' + e.by + ' حوّل لك ' + money(e.amt), 'money', 3500); sfx.cash(); }
     if (e.k === 'fine') { toast('👮 ' + e.by + ' خالفك ' + money(e.amt), 'bad', 4000); sfx.bad(); }
     if (e.k === 'arrest') { toast('👮 ' + e.by + ' قبض عليك!', 'bad', 4000); }
+    if (e.k === 'verdict') { toast('⚖️ القاضي ' + e.by + ' حكم: ' + (e.free ? 'براءة! 🎉' : 'مذنب (+60 ثانية)'), e.free ? 'good' : 'bad', 5000); }
     setTimeout(refreshMe, 400);
   };
   net.onStatus = function (st) {
@@ -785,6 +953,7 @@
       const h = myHouse();
       if (!action && me && me.house && h && dist(f, h) < 40) action = { label: '🏠 بيتي', fn: openHouse };
       if (!action && !inCar) for (const n of npcs) if (dist(f, n) < 46) { action = { label: '💬 ' + n.name, fn: () => talkTo(n) }; break; }
+      if (!action && !inCar) for (const n of LC.Life.people) if (n.st && (n.st.mode === 'stand' || n.st.mode === 'walk') && dist(f, n) < 40) { action = { label: '💬 ' + n.name.split(' ')[0], fn: () => talkLife(n) }; break; }
       if (!action && !inCar) {
         for (const r of remotes.values()) if (Math.hypot(r.x - player.x, r.y - player.y) < 46) { action = { label: '👤 ' + r.name, fn: () => playerCard(r) }; break; }
       }
@@ -819,6 +988,7 @@
     if (pl.id === 'busstation') return workHere('bus');
     if (pl.id === 'cleaning') return workHere('garbage');
     if (pl.id === 'fishmarket') return workHere('fisher');
+    if (pl.id === 'court') return courtMenu();
   }
   function jobMenu() {
     const nodes = [el('div', { class: 'note' }, 'اختر وظيفتك. بعد ما تختار تطلع لك مركبة العمل جنبك وتبدأ المهمات. الراتب يوصل كل 10 دقايق.')];
@@ -958,7 +1128,7 @@
 
   function playerCard(r) {
     const near = Math.hypot(r.x - focus().x, r.y - focus().y) < 120;
-    const nodes = [el('div', { class: 'note' }, (JOBS[r.job] || JOBS.none).emoji + ' ' + (JOBS[r.job] || JOBS.none).name + (r.jail ? ' · 🔒 في السجن' : ''))];
+    const nodes = [el('div', { class: 'note' }, (JOBS[r.job] || JOBS.none).emoji + ' ' + (r.rk || (JOBS[r.job] || JOBS.none).name) + (r.jail ? ' · 🔒 في السجن' : ''))];
     const row = el('div', { class: 'list' });
     row.append(item({ em: '💸', title: 'حوّل له فلوس', onClick: () => transferTo(r) }));
     row.append(item({ em: '📍', title: 'حدد مكانه على الخريطة', onClick: () => { waypoint = { x: r.x, y: r.y, label: r.name, follow: r.id }; closeSheet(); } }));
@@ -1026,6 +1196,8 @@
           else { player.x = r.x; player.y = r.y; }
           toast('🧭 وصلت عند ' + r.name);
         } }),
+        act('🎖️', 'عيّنه رئيس مركز الشرطة', 'rp_admin_seat', { p_seat: 'police_chief' }, { k: 'admin', msg: '🎖️ الأدمن عيّنك رئيس مركز الشرطة!' }, '🎖️ تم التعيين'),
+        act('🏥', 'عيّنه مدير المستشفى', 'rp_admin_seat', { p_seat: 'hospital_director' }, { k: 'admin', msg: '🏥 الأدمن عيّنك مدير المستشفى!' }, '🏥 تم التعيين'),
         act('👢', 'اطرده من السيرفر', 'rp_admin_kick', {}, { k: 'kick' }, '👢 طردته'));
     }
     list.append(r.banned
@@ -1116,6 +1288,8 @@
       app('🏆', 'الأغنى', '#ca8a04', topList),
       app('💬', 'الدردشة', '#0e7490', () => { closePhone(); openChat(); }),
       app('🎁', 'اليومية', '#db2777', () => phoneShow('🎁 المكافأة اليومية', () => dailyNodes(true))),
+      app('⚖️', 'المحكمة', '#78716c', () => phoneShow('⚖️ المحكمة', courtNodes)),
+      me.seat ? app(SEATS[me.seat].em, 'مكتبي', '#ca8a04', () => phoneShow(SEATS[me.seat].em + ' ' + SEATS[me.seat].title, chiefNodes)) : null,
       me.job === 'police' ? app('🚨', 'المطلوبين', '#dc2626', () => phoneShow('🚨 المطلوبين', wantedNodes)) : null,
       me.is_admin ? app('🛡️', 'الأدمن', '#7c3aed', () => phoneShow('🛡️ لوحة الأدمن', adminHomeNodes)) : null,
       app('⚙️', 'الإعدادات', '#475569', phoneSettings),
@@ -1159,9 +1333,15 @@
   }
   function phoneJob() {
     const j = JOBS[me.job] || JOBS.none;
-    const nodes = [el('div', { class: 'big-money', style: 'font-size:40px' }, j.emoji), el('div', { class: 'note', style: 'text-align:center;font-size:15px' }, j.name + ' · ' + me.jobs_done + ' مهمة منجزة')];
+    const nodes = [el('div', { class: 'big-money', style: 'font-size:40px' }, j.emoji), el('div', { class: 'note', style: 'text-align:center;font-size:15px' }, me.rankTitle + ' · ' + me.jobs_done + ' مهمة منجزة')];
     if (me.job === 'none') nodes.push(el('div', { class: 'note' }, 'تبي وظيفة؟ روح 🏛️ البلدية في وسط المدينة.'), el('button', { class: 'btn big blue', onclick: () => { const p = LC.placeById.hall; waypoint = { x: p.x, y: p.y, label: 'البلدية' }; closePhone(); } }, '📍 دلّني على البلدية'));
     else {
+      const rk = rankOf(me.job);
+      nodes.push(el('div', { class: 'npcsay', style: 'text-align:center' }, '🎖️ رتبتك: ' + rk.title + (rk.l < 4 ? ' — باقي ' + (rk.next - rk.xp) + ' مهمة للرتبة الجاية' : ' — أعلى رتبة! 👑')),
+        el('div', { class: 'xpbar' }, el('i', { style: 'width:' + (rk.l < 4 ? Math.round(((rk.xp - LV[rk.l]) / (rk.next - LV[rk.l])) * 100) : 100) + '%' })),
+        el('div', { class: 'note' }, 'كل رتبة تزيد أجر المهمات 10% وتزيد راتبك 25$.'));
+      const sb = el('div');
+      nodes.push(sb); seatSection(sb);
       nodes.push(el('div', { class: 'note' }, j.desc));
       if (LC.JOB_VEH[me.job]) nodes.push(el('button', { class: 'btn big green', onclick: () => { closePhone(); spawnCar(LC.JOB_VEH[me.job]); if (!mission) startMission(); } }, '🚗 طلّع مركبة العمل'));
       nodes.push(el('div', { class: 'row2' }, el('button', { class: 'btn', onclick: () => { closePhone(); startMission(); toast('🔄 مهمة جديدة'); } }, '🔄 مهمة ثانية'), el('button', { class: 'btn red', onclick: () => chooseJob('none') }, 'اترك الوظيفة')));
@@ -1250,6 +1430,9 @@
       if (((t * 3) | 0) % 2) { ctx.fillStyle = 'rgba(251,191,36,0.9)'; for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(x + 14 * s, y + 6 * s, 4, 0, 7); ctx.fill(); } }
       ctx.fillStyle = 'rgba(120,120,120,' + (0.3 + Math.sin(t * 5) * 0.15) + ')'; ctx.beginPath(); ctx.arc(x + 12, y - 12 - (t * 10 % 10), 9, 0, 7); ctx.fill();
       bubble(m.hold > 0 ? '🔧…' : '🚗 خربانة', x, y - 24);
+    } else if ((m.stage === 'case' || m.stage === 'plead' || m.stage === 'go') && m.cs) {
+      LC.drawPerson(ctx, x + 46, y + 8, Math.PI / 2, m.cs.no % 12, 0);
+      bubble(m.stage === 'plead' ? '🙏' : '😟', x + 46, y - 6);
     } else if (m.stage === 'pier') {
       const pa = m.target.a || 0; emo('🐟', x + Math.cos(pa) * 70 + Math.sin(t * 2) * 12, y + Math.sin(pa) * 70 + Math.cos(t * 2) * 12, 16);
       if (m.hold > 0) bubble('🎣 ' + Math.ceil(6 - m.hold), player.x, player.y - 26);
@@ -1309,6 +1492,16 @@
         label('💬 ' + n.name, n.x, n.y - 24, '#fde68a', 11);
         if (n.bubble && performance.now() - n.bubbleT < 4500) bubble(n.bubble, n.x, n.y - 36);
       }
+      for (const n of LC.Life.people) {
+        const st = n.st;
+        if (!st || st.mode === 'hidden' || !vis(n.x, n.y, 40)) continue;
+        if (st.mode === 'car') LC.drawCar(ctx, n.x, n.y, n.a, 'car_city', { color: n.color });
+        else {
+          LC.drawPerson(ctx, n.x, n.y, n.a, n.skin, st.mode === 'walk' ? n.walk : 0, n.uni);
+          if (cam.z > 0.7) label((LC.Life.isDefendant(n) ? '😟 ' : '') + n.name.split(' ')[0], n.x, n.y - 22, '#e2e8f0', 10);
+          if (n.bubble && performance.now() - n.bubbleT < 4500) bubble(n.bubble, n.x, n.y - 34);
+        }
+      }
       drawCopsAt(cops, t);
       for (const r of remotes.values()) if (r.cops) drawCopsAt(r.cops.map((q) => ({ x: q[0], y: q[1], a: q[2] })), t);
     }
@@ -1363,6 +1556,7 @@
       for (const r of remotes.values()) {
         if (!vis(r.x, r.y, 60)) continue;
         const j = JOBS[r.job] || JOBS.none;
+        if (r.seat && SEATS[r.seat]) label(SEATS[r.seat].em + ' ' + SEATS[r.seat].title, r.x, r.y - (r.v ? 50 : 40), '#fde047', 10);
         label(j.emoji + ' ' + r.name + (r.admin ? ' 🛡️' : '') + (r.wanted ? ' ' + stars(r.wanted) : ''), r.x, r.y - (r.v ? 34 : 24), r.wanted ? '#fca5a5' : r.job === 'police' ? '#93c5fd' : '#fff');
         if (r.bubble && now - r.bubbleT < 6000) bubble(r.bubble, r.x, r.y - (r.v ? 44 : 34));
       }
@@ -1581,6 +1775,26 @@
       hi: () => 'هلا! تلعب معي؟', tips: ['سمعت فيه أرصفة صيد على البحر!', 'أبوي يقول السرقة حرام 😇'], opts: () => [] },
   ];
   const npcs = [];
+  function talkLife(n) {
+    const st = n.st || {};
+    const nodes = [
+      el('div', { class: 'npcsay' }, '«' + (n.bubble && performance.now() - n.bubbleT < 8000 ? n.bubble : LC.Life.isDefendant(n) ? 'أنا بريء… الله يستر 😟' : 'هلا والله! ' + (n.woman ? 'تفضلي' : 'تفضل') + '.') + '»'),
+      el('div', { class: 'note' }, '👤 ' + n.name + ' · ' + n.age + ' سنة · ' + n.title),
+      el('div', { class: 'note', style: 'font-weight:700' }, '📍 الحين: ' + LC.Life.activity(n, st)),
+    ];
+    const list = el('div', { class: 'list' });
+    if (LC.Life.isDefendant(n) && (me.job === 'lawyer' || me.job === 'judge')) {
+      list.append(item({ em: me.job === 'lawyer' ? '💼' : '⚖️', title: me.job === 'lawyer' ? 'خذ قضيته' : 'احكم في قضيته', sub: st.at.charge, onClick: () => {
+        closeSheet();
+        const cs = LC.makeCase(rand, LC.CASES.findIndex((c) => c.charge === st.at.charge), n.name);
+        setMission({ job: me.job, stage: 'case', target: LC.placeById.court, cs });
+        openCase();
+      } }));
+    }
+    list.append(item({ em: '👋', title: 'مع السلامة', onClick: closeSheet }));
+    nodes.push(list);
+    openSheet('💬 ' + n.name, nodes);
+  }
   function buildNpcs() {
     for (const d of NPC_DEFS) {
       let x, y;
@@ -1643,6 +1857,7 @@
       updateRobbery(dt);
       updateCops(dt);
       updateNpcs(dt);
+      LC.Life.update(Date.now(), dt, focus().x, focus().y);
       updateButtons();
       sendState(now);
       needs.hunger = Math.max(0, needs.hunger - dt * 0.07);
@@ -1777,6 +1992,7 @@
 
   try { if (sessionStorage.getItem('lc_kicked')) { sessionStorage.removeItem('lc_kicked'); $('login-msg').textContent = '👢 الأدمن طلّعك من السيرفر. تقدر ترجع تدخل.'; } } catch (e) { /* ignore */ }
   buildNpcs();
+  LC.Life.build();
   buildSkins();
   applyCfg();
   checkAccount();

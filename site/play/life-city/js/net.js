@@ -29,6 +29,12 @@
     police_crime: 'أنت شرطي! 👮 ما تسرق',
     bank_cooldown: '🏦 خزنة البنك فاضية، جرّب بعد 10 دقايق',
     daily_taken: '🎁 أخذت مكافأة اليوم، تعال بكرة',
+    need_rank: '🎖️ لازم توصل رتبة أعلى أول',
+    seat_taken: '🎖️ المنصب مشغول، صاحبه نشيط',
+    trial_used: '⚖️ استخدمت حقك في المحاكمة لهالمرة',
+    not_judge: 'هذا للقاضي بس ⚖️',
+    not_chief: 'هذا لرئيس مركز الشرطة بس',
+    not_jailed: 'هذا اللاعب مو في السجن',
   };
   LC.errorText = function (e) {
     const m = (e && (e.message || e.code || String(e))) || '';
@@ -81,6 +87,11 @@
         if (error) throw error;
         return data;
       },
+      async seats() {
+        const { data, error } = await sb.rpc('rp_seats');
+        if (error) throw error;
+        return data;
+      },
       async news() {
         const { data, error } = await sb.rpc('rp_news');
         if (error) throw error;
@@ -106,7 +117,7 @@
         });
       },
       presence() {
-        return { id: me.id, name: me.name, skin: me.skin, job: me.job, admin: !!me.is_admin, wanted: me.wanted || 0 };
+        return { id: me.id, name: me.name, skin: me.skin, job: me.job, admin: !!me.is_admin, wanted: me.wanted || 0, rk: me.rankTitle || '', seat: me.seat || '' };
       },
       updatePresence(profile) {
         me = profile;
@@ -137,6 +148,7 @@
         wanted: (p.wanted_until || 0) > now() ? p.wanted : 0, wanted_for: Math.max(0, Math.round((p.wanted_until || 0) - now())),
         daily_ready: p.last_daily !== today(), daily_streak: p.last_daily === today() || p.last_daily === today(-1) ? p.daily_streak : 0,
         double_for: Math.max(0, Math.round((db.double || 0) - now())), kicked_at: 0,
+        xp: p.xp || {}, seat: db.seat === p.id ? db.seatName : null, trial_asked: !!p.trial_asked && p.jailed_until > now(),
       };
     };
     const fail = (code) => { throw new Error(code); };
@@ -152,14 +164,25 @@
         return prof();
       },
       rp_me() { if (!db.me) fail('no_player'); return prof(); },
-      rp_set_job(a) { db.me.job = a.p_job; return prof(); },
+      rp_set_job(a) { if (a.p_job === 'judge' && ((db.me.xp || {}).lawyer || 0) < 30) fail('need_rank'); db.me.job = a.p_job; if (db.seat === db.me.id) db.seat = null; return prof(); },
+      rp_claim_seat(a) { if (((db.me.xp || {})[db.me.job] || 0) < 60) fail('need_rank'); db.seat = db.me.id; db.seatName = a.p_seat; return prof(); },
+      rp_leave_seat() { db.seat = null; return prof(); },
+      rp_admin_seat() { return []; },
+      rp_chief_order() { return prof(); },
+      rp_request_trial() { db.me.trial_asked = true; return prof(); },
+      rp_ai_trial() { const free = Math.random() < 0.35; if (free) db.me.jailed_until = now(); db.me.trial_asked = true; return { free, me: prof() }; },
+      rp_trials() { return [{ id: 'bot3', name: 'ريم', jailed_for: 80 }]; },
+      rp_verdict() { db.me.money += 150; return prof(); },
       rp_job_pay(a) {
         if (db.me.job === 'none') fail('no_job');
         if (now() - db.me.last_pay < 12) fail('too_fast');
         const d = Math.min(Math.max(a.p_dist || 0, 0), 4000);
-        const pay = Math.floor({ taxi: 60 + d * 0.12, delivery: 50 + d * 0.1, medic: 120 + d * 0.08, police: 90, fire: 130 + d * 0.08, garbage: 80 + d * 0.06, bus: 90 + d * 0.06, mechanic: 80 + d * 0.10, fisher: 60 + d * 0.05 }[db.me.job] || 0);
-        db.me.money += pay; db.me.last_pay = now(); db.me.jobs_done++;
-        return { pay, me: prof() };
+        const pay = Math.floor({ taxi: 60 + d * 0.12, delivery: 50 + d * 0.1, medic: 120 + d * 0.08, police: 90, fire: 130 + d * 0.08, garbage: 80 + d * 0.06, bus: 90 + d * 0.06, mechanic: 80 + d * 0.10, fisher: 60 + d * 0.05, lawyer: 80 + d * 0.10, judge: 120 + d * 0.08 }[db.me.job] || 0);
+        const xp = (db.me.xp = db.me.xp || {})[db.me.job] || 0, lv = (x) => (x >= 100 ? 4 : x >= 60 ? 3 : x >= 30 ? 2 : x >= 10 ? 1 : 0);
+        const pay2 = Math.round(pay * (1 + 0.1 * lv(xp)));
+        db.me.xp[db.me.job] = xp + 1;
+        db.me.money += pay2; db.me.last_pay = now(); db.me.jobs_done++;
+        return { pay: pay2, level: lv(xp + 1), level_up: lv(xp + 1) > lv(xp), me: prof() };
       },
       rp_salary() {
         if (now() - db.me.last_salary < 590) fail('too_fast');
@@ -226,6 +249,7 @@
         save();
         return JSON.parse(JSON.stringify(out));
       },
+      async seats() { return [{ seat: 'police_chief', name: db.seat === (db.me && db.me.id) && db.seatName === 'police_chief' ? db.me.name : 'سلطان', away: false }, { seat: 'hospital_director', name: db.seat === (db.me && db.me.id) && db.seatName === 'hospital_director' ? db.me.name : null }]; },
       async news() { return Object.assign({ txt: null, by: null, at: 0 }, db.news || {}, { double_for: Math.max(0, Math.round((db.double || 0) - now())) }); },
       async top() {
         return [{ name: 'سلطان', money: 48200, jobs_done: 210 }, { name: 'نورة', money: 31050, jobs_done: 160 }, { name: db.me ? db.me.name : 'أنت', money: db.me ? db.me.money : 0, jobs_done: db.me ? db.me.jobs_done : 0 }];

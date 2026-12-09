@@ -38,6 +38,7 @@
     '5,3': { id: 'busstation', name: 'محطة الباصات', emoji: '🚌', roof: '#93c5fd', hint: 'اشتغل سواق باص' },
     '5,7': { id: 'cleaning', name: 'شركة النظافة', emoji: '🗑️', roof: '#86efac', hint: 'اشتغل عامل نظافة' },
     '6,4': { id: 'fishmarket', name: 'سوق السمك', emoji: '🐟', roof: '#67e8f9', hint: 'اشتغل صياد وبيع صيدك' },
+    '4,6': { id: 'court', name: 'المحكمة', emoji: '⚖️', roof: '#d6d3d1', hint: 'القضايا والمحاماة' },
     '4,4': { id: 'park', name: 'الحديقة', emoji: '🌳', park: true },
     '6,6': { id: 'park2', name: 'حديقة البحر', emoji: '⛲', park: true },
     '2,8': { id: 'park3', name: 'حديقة الغرب', emoji: '🌲', park: true },
