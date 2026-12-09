@@ -29,6 +29,7 @@
     { type: 'army_jeep', ...A(1220, 1260), a: -Math.PI / 2 },
     { type: 'jet', ...A(1950, 1280), a: -Math.PI / 2 }, { type: 'jet', ...A(2150, 1280), a: -Math.PI / 2 }, { type: 'jet', ...A(2350, 1280), a: -Math.PI / 2 },
     { type: 'heli', ...A(2560, 1280), a: -Math.PI / 2 },
+    { type: 'apc', ...A(1360, 1260), a: -Math.PI / 2 }, { type: 'launcher', ...A(2760, 1280), a: -Math.PI / 2 },
   ];
   const solids = buildings.concat(parked.map((p) => ({ x0: p.x - 26, y0: p.y - 34, x1: p.x + 26, y1: p.y + 34 })));
   solids.push({ cx: BX0 + 2550, cy: BY0 + 880, r: 40 }); // radar dish
@@ -179,12 +180,18 @@
     tank: { name: 'دبابة', emoji: '🪖', color: '#556b2f', L: 72, Wd: 42, max: 115, acc: 90, turn: 1.7, mil: 'tank', weapon: 'shell', rank: 1, job: 'army' },
     heli: { name: 'هليكوبتر هجومية', emoji: '🚁', color: '#3f4a2a', L: 66, Wd: 18, max: 270, acc: 210, turn: 2.4, mil: 'heli', air: 'heli', weapon: 'rocket', rank: 2, job: 'army' },
     jet: { name: 'طائرة مقاتلة', emoji: '✈️', color: '#64748b', L: 74, Wd: 52, max: 540, acc: 170, turn: 1.6, mil: 'jet', air: 'jet', weapon: 'missile', rank: 3, job: 'army' },
+    apc: { name: 'مدرعة ناقلة جنود', emoji: '🛡️', color: '#5b6236', L: 70, Wd: 34, max: 170, acc: 135, turn: 2.1, mil: 'apc', weapon: 'mg', rank: 0, job: 'army' },
+    launcher: { name: 'راجمة صواريخ', emoji: '🚀', color: '#4b5320', L: 84, Wd: 32, max: 120, acc: 95, turn: 1.8, mil: 'launcher', weapon: 'barrage', rank: 2, job: 'army' },
+    drone: { name: 'طائرة مسيّرة', emoji: '🛸', color: '#475569', L: 44, Wd: 44, max: 310, acc: 260, turn: 3.2, mil: 'drone', air: 'heli', weapon: 'missile', rank: 1, job: 'army' },
     e_boat: { name: 'زورق معادي', emoji: '🚤', color: '#3b0d0d', L: 70, Wd: 26, max: 0, acc: 0, turn: 0, mil: 'boat' },
   });
   LC.WEAPONS = {
     shell: { name: 'قذيفة', sp: 720, range: 780, cd: 1.4, dmg: 2, r: 70 },
     rocket: { name: 'صواريخ', sp: 640, range: 820, cd: 0.45, dmg: 1, r: 46 },
     missile: { name: 'صاروخ موجّه', sp: 980, range: 1250, cd: 0.9, dmg: 2, r: 62 },
+    mg: { name: 'رشاش ثقيل', sp: 1150, range: 640, cd: 0.13, dmg: 0.35, r: 16 },
+    barrage: { name: 'صليات صواريخ', sp: 560, range: 1500, cd: 2.8, dmg: 2, r: 64, multi: 4 },
+    rifle: { name: 'بندقية', sp: 1050, range: 520, cd: 0.8, dmg: 0.5, r: 14 },
   };
   LC.spawnMil = function (type) {
     const v = LC.VEH[type];
@@ -269,6 +276,42 @@
       c.fillStyle = '#38bdf8'; c.beginPath(); c.ellipse(L * 0.22, 0, 8, 3, 0, 0, 7); c.fill();
       c.fillStyle = '#1c1917'; c.fillRect(-L * 0.18, -W / 2 + 4, 10, 3); c.fillRect(-L * 0.18, W / 2 - 7, 10, 3);
       if (o && o.smoke) { /* trail drawn by the air show */ }
+    } else if (d.mil === 'apc') {
+      c.fillStyle = '#0b0b0b';
+      for (const wx of [-L * 0.34, -L * 0.12, L * 0.12, L * 0.34]) for (const wy of [-W / 2 - 2, W / 2 - 3]) { rr(c, wx - 6, wy, 12, 5, 2); c.fill(); }
+      c.fillStyle = col; c.beginPath(); c.moveTo(L / 2, -W / 2 + 7); c.lineTo(L / 2 - 10, -W / 2); c.lineTo(-L / 2, -W / 2); c.lineTo(-L / 2, W / 2); c.lineTo(L / 2 - 10, W / 2); c.lineTo(L / 2, W / 2 - 7); c.closePath(); c.fill();
+      c.strokeStyle = 'rgba(0,0,0,0.4)'; c.lineWidth = 1; c.stroke();
+      c.fillStyle = LC.shade(col, -0.18); c.fillRect(-L * 0.4, -W / 2 + 5, L * 0.45, W - 10);
+      c.fillStyle = 'rgba(0,0,0,0.3)'; for (let k = -L * 0.36; k < 0; k += 8) c.fillRect(k, -W / 2 + 7, 3, W - 14);
+      c.save(); c.rotate((o && o.turret != null ? o.turret : a) - a);
+      c.fillStyle = '#292524'; c.beginPath(); c.arc(L * 0.1, 0, 8, 0, 7); c.fill(); c.fillRect(L * 0.1, -2, 26, 4);
+      c.restore();
+      c.fillStyle = '#facc15'; c.font = '9px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('★', -L * 0.3, 0);
+      c.fillStyle = '#fef9c3'; c.fillRect(L / 2 - 4, -W / 2 + 6, 3, 5); c.fillRect(L / 2 - 4, W / 2 - 11, 3, 5);
+    } else if (d.mil === 'launcher') {
+      c.fillStyle = '#0b0b0b';
+      for (const wx of [L * 0.34, -L * 0.05, -L * 0.3]) for (const wy of [-W / 2 - 2, W / 2 - 3]) c.fillRect(wx - 7, wy, 14, 5);
+      c.fillStyle = col; rr(c, -L / 2, -W / 2, L, W, 5); c.fill(); c.strokeStyle = 'rgba(0,0,0,0.4)'; c.lineWidth = 1; c.stroke();
+      c.fillStyle = LC.shade(col, -0.15); c.fillRect(L / 2 - 20, -W / 2 + 2, 18, W - 4);
+      c.fillStyle = '#0c4a6e'; c.fillRect(L / 2 - 8, -W / 2 + 4, 5, W - 8);
+      c.save(); c.translate(-L * 0.12, 0); c.rotate((o && o.turret != null ? o.turret : a) - a);
+      c.fillStyle = '#3f3f2a'; rr(c, -22, -12, 44, 24, 3); c.fill(); c.strokeStyle = '#1c1917'; c.stroke();
+      c.strokeStyle = 'rgba(0,0,0,0.35)'; for (let j = 0; j < 4; j++) { c.beginPath(); c.moveTo(-18 + j * 11, -11); c.lineTo(-18 + j * 11, 11); c.stroke(); }
+      c.fillStyle = '#1c1917'; for (let i = 0; i < 3; i++) { c.beginPath(); c.arc(18, -8 + i * 8, 2.6, 0, 7); c.fill(); }
+      c.fillStyle = '#b91c1c'; for (let i = 0; i < 3; i++) c.fillRect(20, -9.5 + i * 8, 4, 3);
+      c.restore();
+    } else if (d.mil === 'drone') {
+      c.strokeStyle = '#1f2937'; c.lineWidth = 4;
+      c.beginPath(); c.moveTo(-L / 2.4, -W / 2.4); c.lineTo(L / 2.4, W / 2.4); c.moveTo(-L / 2.4, W / 2.4); c.lineTo(L / 2.4, -W / 2.4); c.stroke();
+      c.fillStyle = col; rr(c, -11, -8, 22, 16, 5); c.fill();
+      c.fillStyle = '#ef4444'; c.beginPath(); c.arc(9, 0, 2.5, 0, 7); c.fill();
+      c.fillStyle = '#111827'; c.fillRect(-6, -11, 12, 3); c.fillRect(-6, 8, 12, 3);
+      for (const [px, py] of [[-1, -1], [1, 1], [-1, 1], [1, -1]]) {
+        const cx = px * L / 2.4, cy = py * W / 2.4;
+        c.fillStyle = '#1f2937'; c.beginPath(); c.arc(cx, cy, 3, 0, 7); c.fill();
+        c.fillStyle = 'rgba(30,41,59,0.35)'; c.beginPath(); c.arc(cx, cy, 11, 0, 7); c.fill();
+        c.save(); c.translate(cx, cy); c.rotate(t * 40 + px); c.fillStyle = 'rgba(15,23,42,0.7)'; c.fillRect(-11, -1.2, 22, 2.4); c.restore();
+      }
     } else if (d.mil === 'boat') {
       c.fillStyle = 'rgba(255,255,255,0.5)'; c.beginPath(); c.moveTo(-L / 2, -W / 2); c.lineTo(-L / 2 - 30, -W / 2 - 10); c.lineTo(-L / 2 - 30, W / 2 + 10); c.lineTo(-L / 2, W / 2); c.fill();
       c.fillStyle = col; c.beginPath(); c.moveTo(L / 2, 0); c.lineTo(L * 0.2, -W / 2); c.lineTo(-L / 2, -W / 2); c.lineTo(-L / 2, W / 2); c.lineTo(L * 0.2, W / 2); c.closePath(); c.fill();
@@ -335,13 +378,13 @@
     boom(s.x, s.y, W.r);
     if (s.enemy && Army.onEnemyHit) Army.onEnemyHit(s.x, s.y, W.r);
     if (!s.mine) return;
-    for (const tg of targets) if (tg.alive && Math.hypot(tg.x - s.x, tg.y - s.y) < W.r + 18) {
+    if (s.mine === true) for (const tg of targets) if (tg.alive && Math.hypot(tg.x - s.x, tg.y - s.y) < W.r + 18) {
       tg.alive = false; tg.back = performance.now() + 9000;
       if (Army.onKill) Army.onKill({ kind: 'target' });
     }
     if (war) for (const e of war.units) if (!e.dead && Math.hypot(e.x - s.x, e.y - s.y) < W.r + 24) {
       e.hp -= W.dmg; e.hit = performance.now();
-      if (e.hp <= 0) { killUnit(e.i, true); }
+      if (e.hp <= 0) { killUnit(e.i, s.mine); }
     }
   }
 
@@ -371,32 +414,179 @@
     mk('post', 'ضابط مناوب', { hx: BX0 + 360, hy: BY0 + 470 }); mk('post', 'مسؤول المستودع', { hx: BX0 + 1200, hy: BY0 + 430 });
     mk('post', 'مدرّب الرماية', { hx: BX0 + 1700, hy: BY0 + 1480 }); mk('post', 'فني طائرات', { hx: BX0 + 2120, hy: BY0 + 480 });
     mk('post', 'طيار', { hx: BX0 + 2380, hy: BY0 + 480 }); mk('post', 'مراقب البرج', { hx: BX0 + 2660, hy: BY0 + 850 });
+    for (let k = 0; k < 8; k++) mk('squad', null, { hx: BX0 + 180 + k * 62, hy: BY0 + 515, k });
   }
   Army.soldiers = soldiers;
   const LINES = {
     guard: ['البوابة مؤمّنة ✋', 'ممنوع الدخول إلا للعسكريين!', 'الهوية لو سمحت'],
     march: ['يمين… يسار… 🥁', 'واحد! اثنين!', 'الله… الوطن… 🇸🇦'],
+    squad: ['جاهزين يا قائد! 🫡', 'ننتظر الأوامر', 'الفرقة مستعدة ⭐'],
+    ordered: ['أمرك يا قائد! 🫡', 'تمام، ماشيين', 'الفرقة متحركة', 'عُلم! ✅'],
     post: ['جاهزين للأوامر ⭐', 'التدريب اليوم شديد', 'ودي أطير بالمقاتلة ✈️', 'الدبابة الجديدة وحش 💪'],
   };
   function updateSoldiers(dt, nowMs, fx, fy) {
     const t = nowMs / 1000, tp = performance.now();
     const px0 = PARADE.x0 + 40, py0 = PARADE.y0 + 40, pw = PARADE.x1 - PARADE.x0 - 80, ph = PARADE.y1 - PARADE.y0 - 80, per = 2 * (pw + ph);
     for (const s of soldiers) {
-      if (s.role === 'march') {
-        let d = ((t * 38 - (s.k % 4) * 26 - Math.floor(s.k / 4) * 0) % per + per) % per;
-        let x, y, a;
-        if (d < pw) { x = px0 + d; y = py0; a = 0; } else if ((d -= pw) < ph) { x = px0 + pw; y = py0 + d; a = Math.PI / 2; }
-        else if ((d -= ph) < pw) { x = px0 + pw - d; y = py0 + ph; a = Math.PI; } else { d -= pw; x = px0; y = py0 + ph - d; a = -Math.PI / 2; }
-        const side = s.k < 4 ? -14 : 14;
-        s.x = x + Math.cos(a + Math.PI / 2) * side; s.y = y + Math.sin(a + Math.PI / 2) * side; s.a = a; s.walk = t * 38 * 0.09; s.moving = true;
-      } else {
-        s.x = s.hx; s.y = s.hy;
-        if (Math.hypot(fx - s.x, fy - s.y) < 160) s.a += (Math.atan2(fy - s.y, fx - s.x) - s.a) * Math.min(1, dt * 4);
+      if (s.ord) updateSquad(s, dt, tp);
+      else {
+        // where this soldier belongs when nobody gives orders
+        let x, y, a, moving = false;
+        if (s.role === 'march') {
+          let d = ((t * 38 - (s.k % 4) * 26) % per + per) % per;
+          if (d < pw) { x = px0 + d; y = py0; a = 0; } else if ((d -= pw) < ph) { x = px0 + pw; y = py0 + d; a = Math.PI / 2; }
+          else if ((d -= ph) < pw) { x = px0 + pw - d; y = py0 + ph; a = Math.PI; } else { d -= pw; x = px0; y = py0 + ph - d; a = -Math.PI / 2; }
+          const side = s.k < 4 ? -14 : 14;
+          x += Math.cos(a + Math.PI / 2) * side; y += Math.sin(a + Math.PI / 2) * side; moving = true;
+        } else { x = s.hx; y = s.hy; a = s.role === 'squad' ? Math.PI / 2 : s.a; }
+        const far = Math.hypot(x - s.x, y - s.y);
+        if (s.back && far > 8) { // walking back after an order
+          const ang = Math.atan2(y - s.y, x - s.x), st = Math.min(far, 95 * dt);
+          s.x += Math.cos(ang) * st; s.y += Math.sin(ang) * st; s.a = ang; s.walk += st * 0.09; s.moving = true;
+        } else {
+          s.back = false; s.x = x; s.y = y; s.a = a; s.moving = moving;
+          if (moving) s.walk = t * 38 * 0.09;
+          else if (Math.hypot(fx - s.x, fy - s.y) < 160) s.a += (Math.atan2(fy - s.y, fx - s.x) - s.a) * Math.min(1, dt * 4);
+        }
       }
       s.sayT -= dt;
-      if (s.sayT <= 0) { s.sayT = 9 + Math.random() * 12; if (Math.hypot(fx - s.x, fy - s.y) < 520) { const L = LINES[s.role]; s.bubble = L[(Math.random() * L.length) | 0]; s.bubbleT = tp; } }
+      if (s.sayT <= 0) { s.sayT = 9 + Math.random() * 12; if (Math.hypot(fx - s.x, fy - s.y) < 520 && !(s.ord && s.ord.act === 'follow' && Math.random() < 0.6)) { const L = LINES[s.ord ? 'ordered' : s.role]; s.bubble = L[(Math.random() * L.length) | 0]; s.bubbleT = tp; } }
     }
   }
+
+  // ---------------- soldiers who take orders ----------------
+  // An order: {act, x, y, by (player id to follow), veh, mine (this client gave it), t}
+  // act: follow | goto | guard | patrol | attack | line | base | help
+  const GATE_IN = { x: (GX0 + GX1) / 2, y: BY0 + 90 }, GATE_OUT = { x: (GX0 + GX1) / 2, y: MW - 70 };
+  const RC = (v) => Math.max(LC.R / 2, Math.min(MW - LC.R / 2, Math.round((v - LC.R / 2) / LC.P) * LC.P + LC.R / 2));
+  const inside = (p) => LC.inBase(p.x, p.y) || (p.y > MW && p.x > GX0 - 40 && p.x < GX1 + 40);
+  function cityRoute(a, b) {
+    if (Math.hypot(b.x - a.x, b.y - a.y) < 240) return [b];
+    const ia = { x: RC(a.x), y: RC(a.y) }, ib = { x: RC(b.x), y: RC(b.y) };
+    return [{ x: ia.x, y: a.y }, ia, { x: ib.x, y: ia.y }, ib, b];
+  }
+  function route(a, b, air) {
+    if (air) return [b];
+    const ai = inside(a), bi = inside(b);
+    if (ai && bi) return [b];
+    if (ai && !bi) return [GATE_IN, GATE_OUT].concat(cityRoute(GATE_OUT, b));
+    if (!ai && bi) return cityRoute(a, GATE_OUT).concat([GATE_IN, b]);
+    return cityRoute(a, b);
+  }
+  const SQ_SPEED = (s) => (s.veh ? (LC.VEH[s.veh].air ? 260 : LC.VEH[s.veh].mil === 'tank' ? 120 : 170) : s.ord && (s.ord.act === 'attack' || s.ord.act === 'follow') ? 105 : 80);
+  Army.leaderPos = null; // set by the game: id -> {x, y, a}
+  Army.order = function (ids, ord) {
+    const now = performance.now();
+    ids.forEach((id, k) => {
+      const s = soldiers[id];
+      if (!s) return;
+      if (ord.act === 'salute') { s.salute = now + 3500; return; }
+      if (ord.act === 'mount') { s.veh = ord.veh || (k % 3 === 0 ? 'tank' : k % 3 === 1 ? 'apc' : 'army_jeep'); if (!s.ord) s.ord = { act: 'guard', x: s.x, y: s.y, t: now }; s.path = null; return; }
+      if (ord.act === 'dismount') { s.veh = null; s.path = null; return; }
+      if (ord.act === 'reset') { s.ord = null; s.veh = null; s.path = null; s.back = true; return; }
+      s.ord = Object.assign({ t: now, slot: k, n: ids.length }, ord);
+      if (ord.act === 'hold') { s.ord.x = s.x; s.ord.y = s.y; }
+      s.path = null; s.goal = null; s.done = false;
+    });
+  };
+  // the soldiers that would answer: all of them (commander), or the nearest few
+  Army.pickSquad = function (x, y, n, oneId) {
+    if (oneId != null) return [oneId];
+    const pool = soldiers.filter((s) => s.role !== 'guard').map((s) => ({ id: s.id, d: Math.hypot(s.x - x, s.y - y) })).sort((a, b) => a.d - b.d);
+    return pool.slice(0, n || pool.length).map((p) => p.id);
+  };
+  Army.squadState = () => soldiers.filter((s) => s.ord).length;
+  function formation(s, cx, cy, a, spread) {
+    const k = s.ord.slot || 0, row = Math.floor(k / 4), col = (k % 4) - 1.5, sp = spread * (s.veh ? 2.4 : 1);
+    return { x: cx - Math.cos(a) * (50 + row * 34) * (s.veh ? 1.8 : 1) + Math.cos(a + Math.PI / 2) * col * 30 * sp, y: cy - Math.sin(a) * (50 + row * 34) * (s.veh ? 1.8 : 1) + Math.sin(a + Math.PI / 2) * col * 30 * sp };
+  }
+  function ring(s, cx, cy, rad) {
+    const k = s.ord.slot || 0, n = Math.max(1, s.ord.n || 8), ang = (k / n) * Math.PI * 2;
+    return { x: cx + Math.cos(ang) * rad * (s.veh ? 1.8 : 1), y: cy + Math.sin(ang) * rad * (s.veh ? 1.8 : 1), face: ang };
+  }
+  function nearestEnemy(x, y, r) {
+    if (!war) return null;
+    let best = null, bd = r;
+    for (const e of war.units) if (!e.dead) { const d = Math.hypot(e.x - x, e.y - y); if (d < bd) { bd = d; best = e; } }
+    return best;
+  }
+  function goalOf(s) {
+    const o = s.ord;
+    if (o.act === 'follow') {
+      const L = Army.leaderPos && Army.leaderPos(o.by);
+      if (!L) return { x: s.x, y: s.y };
+      return formation(s, L.x, L.y, L.a, 1);
+    }
+    if (o.act === 'line') { const k = o.slot || 0, n = o.n || 8; return { x: o.x + Math.cos(o.a + Math.PI / 2) * (k - (n - 1) / 2) * 32 * (s.veh ? 2.2 : 1), y: o.y + Math.sin(o.a + Math.PI / 2) * (k - (n - 1) / 2) * 32 * (s.veh ? 2.2 : 1), face: o.a + Math.PI }; }
+    if (o.act === 'goto' || o.act === 'guard' || o.act === 'help') return ring(s, o.x, o.y, o.act === 'guard' ? 70 : 55);
+    if (o.act === 'hold') return { x: o.x, y: o.y };
+    if (o.act === 'base') return { x: s.hx || LC.PARADE_C.x, y: s.hy || LC.PARADE_C.y };
+    if (o.act === 'attack') {
+      const e = nearestEnemy(s.x, s.y, 99999);
+      if (!e) return ring(s, o.x, o.y, 70);
+      const a = Math.atan2(s.y - e.y, s.x - e.x) + ((o.slot || 0) - 3) * 0.12;
+      const keep = s.veh ? 330 : 260;
+      return { x: e.x + Math.cos(a) * keep, y: e.y + Math.sin(a) * keep, air: true };
+    }
+    if (o.act === 'patrol') {
+      if (!o.pts) { const r = LC.rng((o.seed || 1) + 7); o.pts = []; for (let i = 0; i < 6; i++) o.pts.push({ x: RC(LC.P * (1 + r() * (LC.N - 1))), y: RC(LC.P * (1 + r() * (LC.N - 1))) }); o.i = 0; }
+      const p = o.pts[o.i % o.pts.length];
+      return { x: p.x + ((o.slot || 0) % 4 - 1.5) * 24, y: p.y + Math.floor((o.slot || 0) / 4) * 30, next: true };
+    }
+    return { x: s.x, y: s.y };
+  }
+  function updateSquad(s, dt, tp) {
+    const o = s.ord, g = goalOf(s), air = s.veh && LC.VEH[s.veh].air;
+    // a new path when the goal moved far from the one we are walking to
+    if (!s.path || !s.goal || Math.hypot(g.x - s.goal.x, g.y - s.goal.y) > (o.act === 'follow' || o.act === 'attack' ? 160 : 40)) {
+      s.goal = { x: g.x, y: g.y };
+      s.path = route(s, g, air || g.air && !inside(s) && !inside(g) && Math.hypot(g.x - s.x, g.y - s.y) < 500);
+    }
+    // last leg always goes to the live goal (the leader keeps moving)
+    if (s.path.length === 1) s.path[0] = { x: g.x, y: g.y };
+    const tgt = s.path[0], d = Math.hypot(tgt.x - s.x, tgt.y - s.y), sp = SQ_SPEED(s);
+    if (d > 6) {
+      const step = Math.min(d, sp * dt * (d > 200 && o.act === 'follow' ? 1.5 : 1));
+      const a = Math.atan2(tgt.y - s.y, tgt.x - s.x);
+      s.x += Math.cos(a) * step; s.y += Math.sin(a) * step;
+      s.a += (((a - s.a + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 8);
+      s.walk += step * 0.09; s.moving = true;
+    } else if (s.path.length > 1) s.path.shift();
+    else {
+      s.moving = false;
+      if (g.face != null) s.a += (((g.face - s.a + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 5);
+      if (o.act === 'patrol' && g.next && !s.done) { s.done = true; if ((o.slot || 0) === 0 || o.n === 1) o.i++; }
+      if (o.act === 'patrol' && !g.next) s.done = false;
+      if (o.act === 'base') { s.ord = null; s.veh = null; s.path = null; s.back = true; return; }
+      if (o.act === 'help' && o.mine && !o.settled && LC.Scenes) {
+        const sc = LC.Scenes.list.find((x) => x.id === o.sc);
+        if (sc && !sc.res && sc.focus && Math.hypot(sc.focus.x - s.x, sc.focus.y - s.y) < 150) { o.settled = true; LC.Scenes.settle(sc, '🪖 الجيش'); if (Army.onSquad) Army.onSquad('helped', sc); }
+      }
+    }
+    if (o.act === 'patrol' && s.done && Math.hypot(g.x - s.x, g.y - s.y) > 30) s.done = false;
+    if (o.act === 'help' && o.sc && LC.Scenes) { const sc = LC.Scenes.list.find((x) => x.id === o.sc); if (sc && sc.focus) { o.x = sc.focus.x; o.y = sc.focus.y; } }
+    // shoot at the enemy (war, or inside the base)
+    s.fireT = (s.fireT || 0) - dt;
+    if (war && s.fireT <= 0) {
+      const w = s.veh ? LC.VEH[s.veh].weapon || 'mg' : 'rifle', W = LC.WEAPONS[w];
+      const e = nearestEnemy(s.x, s.y, W.range);
+      if (e) {
+        s.fireT = W.cd * (s.veh ? 1.6 : 2.2) + Math.random() * 0.6;
+        s.aimA = Math.atan2(e.y - s.y, e.x - s.x);
+        if (!s.moving) s.a = s.aimA;
+        const n = W.multi || 1;
+        for (let k = 0; k < n; k++) Army.fire(s.x, s.y, e.x + (k - (n - 1) / 2) * 30, e.y, w, o.mine ? 'ai' : false, e);
+        if (Army.onSquadShot && Math.random() < 0.15) Army.onSquadShot(s.x, s.y, w);
+      } else s.fireT = 0.5;
+    }
+  }
+  // artillery: shells come down on a spot
+  Army.barrage = function (x, y, mine) {
+    for (let k = 0; k < 10; k++) setTimeout(() => {
+      const tx = x + (Math.random() - 0.5) * 220, ty = y + (Math.random() - 0.5) * 220;
+      Army.fire(tx - 260, ty + 900, tx, ty, 'barrage', mine ? 'ai' : false);
+    }, 600 + k * 380);
+  };
 
   // ---------------- war: enemy attack on the city ----------------
   let war = null;
@@ -432,7 +622,7 @@
     if (!e || e.dead) return;
     e.dead = true; war.left--;
     boom(e.x, e.y, 110);
-    if (mine && Army.onKill) Army.onKill({ kind: 'enemy', i, type: e.type });
+    if (mine && Army.onKill) Army.onKill({ kind: 'enemy', i, type: e.type, ai: mine === 'ai' });
     if (war.left <= 0 && Army.onWarWon) Army.onWarWon();
   }
   Army.killUnit = (i) => killUnit(i, false);
@@ -514,10 +704,19 @@
       else if (tg.kind === 1) LC.drawMil(c, tg.x, tg.y, 0.8, 'tank', { color: '#7c6f57', t });
       else { c.fillStyle = '#78716c'; c.fillRect(tg.x - 24, tg.y - 18, 48, 36); c.fillStyle = '#1c1917'; c.fillRect(tg.x - 14, tg.y - 4, 28, 8); }
     }
-    for (const s of soldiers) if (vis(s.x, s.y, 30)) {
+    const tp = performance.now();
+    for (const s of soldiers) if (vis(s.x, s.y, 60)) {
+      if (s.veh) {
+        if (LC.VEH[s.veh].air) continue;
+        LC.drawMil(c, s.x, s.y, s.a, s.veh, { t, turret: s.aimA });
+        if (label) label('🪖 ' + s.name.split(' ')[0], s.x, s.y - 40, '#d9f99d', 10);
+        if (bubble && s.bubble && tp - s.bubbleT < 4500) bubble(s.bubble, s.x, s.y - 52);
+        continue;
+      }
       LC.drawPerson(c, s.x, s.y, s.a, s.skin, s.moving ? s.walk : 0, 'army');
-      if (label && s.role !== 'march') label(s.name.split(' ')[0], s.x, s.y - 22, '#d9f99d', 10);
-      if (bubble && s.bubble && performance.now() - s.bubbleT < 4500) bubble(s.bubble, s.x, s.y - 34);
+      if (s.salute > tp || (s.ord && !s.moving && s.ord.act === 'line')) { c.font = '15px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('🫡', s.x + 12, s.y - 14); }
+      if (label && (s.role !== 'march' || s.ord)) label((s.ord ? '🪖 ' : '') + s.name.split(' ')[0], s.x, s.y - 22, '#d9f99d', 10);
+      if (bubble && s.bubble && tp - s.bubbleT < 4500) bubble(s.bubble, s.x, s.y - 34);
     }
     if (war) for (const e of war.units) if (!e.dead && e.type !== 'heli' && vis(e.x, e.y, 60)) {
       LC.drawMil(c, e.x, e.y, e.a, e.type, { color: e.type === 'tank' ? '#5b1a1a' : null, enemy: true, t, turret: e.ta });
@@ -544,6 +743,10 @@
       if (label) label('☠️ عدو', e.x, e.y - 50, '#fca5a5', 11);
     }
     for (const j of showJets(Date.now())) if (vis(j.x, j.y, 100)) LC.drawMil(c, j.x, j.y, j.a, 'jet', { alt: 1, t, color: '#94a3b8' });
+    for (const s of soldiers) if (s.veh && LC.VEH[s.veh].air && vis(s.x, s.y, 90)) {
+      LC.drawMil(c, s.x, s.y, s.a, s.veh, { alt: 0.7, t });
+      if (label) label('🪖 ' + s.name.split(' ')[0], s.x, s.y - 50, '#d9f99d', 10);
+    }
   };
   Army.warLabel = function (c, vis, label) {
     if (!war) return;

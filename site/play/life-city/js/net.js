@@ -120,6 +120,11 @@
         if (error) throw error;
         return data;
       },
+      async armyOrder(message, ctx) {
+        const { data, error } = await sb.functions.invoke('npc-chat', { body: Object.assign({ token: token(), mode: 'order', message }, ctx) });
+        if (error) return { reason: 'net' };
+        return data || { reason: 'net' };
+      },
       async cityNews() {
         const { data, error } = await sb.functions.invoke('npc-chat', { body: { token: token(), mode: 'news' } });
         if (error) throw error;
@@ -292,6 +297,7 @@
         return { reply: 'هلا ' + (db.me ? db.me.name : '') + '! أنا ' + npc.name + '، ' + npc.title + '. قلت: «' + message.slice(0, 30) + '»؟ والله سؤال حلو 😄' };
       },
       async rpc0(name, args) { return net.rpc(name, args); },
+      async armyOrder() { await new Promise((r) => setTimeout(r, 300)); return { reason: 'mock' }; },
       async cityNews() { await new Promise((r) => setTimeout(r, 400)); return { at: Math.floor(Date.now() / 1000), txt: 'مساء الخير يا أهل مدينة الحياة! معكم نشرة الأخبار. الانتخابات على الأبواب والمرشحين يتنافسون، وعصابة الصقور مسيطرة على حي الوسط. والجو اليوم ' + LC.City.weather().name + '. تابعونا!' }; },
       async seats() { return [{ seat: 'police_chief', name: db.seat === (db.me && db.me.id) && db.seatName === 'police_chief' ? db.me.name : 'سلطان', away: false }, { seat: 'hospital_director', name: db.seat === (db.me && db.me.id) && db.seatName === 'hospital_director' ? db.me.name : null }, { seat: 'army_commander', name: db.seat === (db.me && db.me.id) && db.seatName === 'army_commander' ? db.me.name : null }]; },
       async news() { return Object.assign({ txt: null, by: null, at: 0 }, db.news || {}, { double_for: Math.max(0, Math.round((db.double || 0) - now())) }); },

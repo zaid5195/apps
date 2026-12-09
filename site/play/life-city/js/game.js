@@ -526,9 +526,13 @@
     fireCd = W.cd;
     const tg = LC.Army.aim(f.x, f.y, f.a, d.weapon);
     const sx = f.x + Math.cos(f.a) * d.L / 2, sy = f.y + Math.sin(f.a) * d.L / 2;
-    if (d.mil === 'tank') myCar.turret = Math.atan2(tg.y - f.y, tg.x - f.x);
-    LC.Army.fire(sx, sy, tg.x, tg.y, d.weapon, true, tg.obj);
-    net.send('e', { k: 'fx', x: Math.round(sx), y: Math.round(sy), tx: Math.round(tg.x), ty: Math.round(tg.y), w: d.weapon });
+    if (d.mil === 'tank' || d.mil === 'apc' || d.mil === 'launcher') myCar.turret = Math.atan2(tg.y - f.y, tg.x - f.x);
+    const n = W.multi || 1;
+    for (let k = 0; k < n; k++) {
+      const ox = (k - (n - 1) / 2) * 40 * Math.cos(f.a + Math.PI / 2), oy = (k - (n - 1) / 2) * 40 * Math.sin(f.a + Math.PI / 2);
+      LC.Army.fire(sx, sy, tg.x + ox, tg.y + oy, d.weapon, true, tg.obj);
+      net.send('e', { k: 'fx', x: Math.round(sx), y: Math.round(sy), tx: Math.round(tg.x + ox), ty: Math.round(tg.y + oy), w: d.weapon });
+    }
     sfx.shoot();
     if (d.weapon === 'shell') cam.shake = Math.max(cam.shake, 0.15);
   }
@@ -551,7 +555,11 @@
     else toast('💥 الانفجار قريب منك! احتمِ', 'bad');
   };
   LC.Army.onKill = function (k) {
-    if (k.kind === 'enemy') {
+    if (k.kind === 'enemy' && k.ai) {
+      net.send('e', { k: 'kill', i: k.i });
+      toast('🪖 جنودك دمّروا ' + (k.type === 'heli' ? 'هليكوبتر' : k.type === 'tank' ? 'دبابة' : 'زورق') + ' للعدو!', 'good');
+      addChat(null, '🪖 جنود ' + me.name + ' دمّروا وحدة للعدو', true);
+    } else if (k.kind === 'enemy') {
       net.send('e', { k: 'kill', i: k.i });
       warKills++;
       toast('💥 دمّرت ' + (k.type === 'heli' ? 'هليكوبتر' : k.type === 'tank' ? 'دبابة' : 'زورق') + ' للعدو!', 'good');
@@ -1051,6 +1059,9 @@
   net.onEvent = function (e) {
     if (!e || !me) return;
     if (LC.City.onEvent(e)) return;
+    if (LC.Scenes.onEvent(e)) return;
+    if (e.k === 'sq' && Array.isArray(e.ids) && e.o) { LC.Army.order(e.ids.slice(0, 40), e.o); return; }
+    if (e.k === 'sqf') { LC.Army.barrage(e.x, e.y, false); return; }
     if (e.k === 'horn') { const f = focus(); const d = Math.hypot(e.x - f.x, e.y - f.y); if (d < 700) sfx.horn(0.1 * (1 - d / 700)); return; }
     if (e.k === 'alarm') {
       addChat(null, '🚨 بلاغ: سرقة في ' + e.place + '!', true);
@@ -1143,6 +1154,7 @@
     if (slow) {
       const rm = curRoom();
       if (rm) for (const s of rm.spots) if (dist(f, s) < s.r) { action = { label: s.label, fn: () => roomSpot(rm, s) }; break; }
+      if (!action) action = LC.Scenes.action(f, inCar);
       if (!action) action = LC.City.action(f, inCar);
       if (!action) for (const pl of LC.places) if (dist(f, pl) < pl.r + (inCar ? 26 : 0)) { action = { label: pl.emoji + ' ' + pl.name, fn: () => openPlace(pl) }; break; }
       const h = myHouse();
@@ -1305,7 +1317,7 @@
     const title = kind === 'air' ? '✈️ القاعدة الجوية' : '🔫 مستودع الأسلحة';
     if (me.job !== 'army' && !me.is_admin) return openSheet(title, [el('div', { class: 'note' }, '⛔ هذا للعسكريين بس. انضم للجيش من مبنى قيادة الجيش ⭐')]);
     const list = el('div', { class: 'list' });
-    for (const t of kind === 'air' ? ['heli', 'jet'] : ['army_jeep', 'army_truck', 'tank']) {
+    for (const t of kind === 'air' ? ['drone', 'heli', 'jet'] : ['army_jeep', 'army_truck', 'apc', 'tank', 'launcher']) {
       const v = LC.VEH[t], ok = armyAllowed(t);
       list.append(item({ em: v.emoji, title: v.name + (v.weapon ? ' · ' + LC.WEAPONS[v.weapon].name : ''),
         sub: ok ? 'السرعة ' + Math.round(v.max / 2) + ' كم/س' + (v.air ? ' · تطير' : '') : '🔒 تحتاج رتبة «' + RANKS.army[v.rank] + '»', cls: ok ? '' : 'dim', price: ok ? 'طلّعها' : '🔒',
@@ -1346,9 +1358,10 @@
     } else {
       const rk = rankOf('army');
       nodes.push(el('div', { class: 'note' }, '🎖️ رتبتك: ' + (isCommander() ? 'قائد الجيش' : rk.title) + (rk.next ? ' · ' + rk.xp + '/' + rk.next + ' للترقية' : '')),
-        el('div', { class: 'note' }, '🔓 همر وشاحنة: جندي · 🪖 دبابة: عريف · 🚁 هليكوبتر: رقيب · ✈️ مقاتلة: ملازم'),
+        el('div', { class: 'note' }, '🔓 همر وشاحنة ومدرعة: جندي · 🪖 دبابة ومسيّرة: عريف · 🚁 هليكوبتر وراجمة صواريخ: رقيب · ✈️ مقاتلة: ملازم'),
         el('button', { class: 'btn big blue', onclick: () => { close(); startMission(); } }, '🎯 مهمة عسكرية جديدة'));
     }
+    if (canOrder()) nodes.push(el('button', { class: 'btn big', style: 'background:#3f6212', onclick: () => { closePhone(); orderSheet(null); } }, '📻 لاسلكي الجيش — أعط أوامر للجنود'));
     if (isCommander()) nodes.push(el('button', { class: 'btn big', style: 'background:#a16207', onclick: () => (sheet ? openSheet('⭐ مكتب القائد', commanderNodes()) : phoneShow('⭐ مكتب القائد', commanderNodes)) }, '⭐ مكتب القائد'));
     else if (me.is_admin) nodes.push(el('button', { class: 'btn big', style: 'background:#a16207', onclick: takeCommand }, '⭐ استلم قيادة الجيش'));
     if (!sheet) nodes.push(el('button', { class: 'btn', onclick: () => { waypoint = { x: LC.placeById.army.x, y: LC.placeById.army.y, label: 'قيادة الجيش' }; closePhone(); toast('📍 الطريق للقاعدة العسكرية'); } }, '📍 دلّني على القاعدة'));
@@ -1401,8 +1414,129 @@
       el('div', { class: 'npcsay' }, '«' + (s.bubble && performance.now() - s.bubbleT < 8000 ? s.bubble : 'تحية عسكرية 🫡') + '»'),
       el('div', { class: 'note' }, '👤 ' + s.title + ' · ' + s.age + ' سنة · ' + act),
       el('div', { class: 'list' },
+        canOrder() ? item({ em: '🎖️', title: 'أعطه أمر', sub: 'اكتب أي أمر ويسويه (هو أو الفرقة)', onClick: () => orderSheet(s) }) : null,
         item({ em: '💬', title: 'دردش معه', sub: 'يرد عليك بشخصيته', onClick: () => chatWith({ id: 'S' + s.id, name: s.name, title: s.title + ' في الجيش', age: s.age, woman: false, persona: s.persona, activity: act }, s) }),
         item({ em: '👋', title: 'مع السلامة', onClick: closeSheet })),
+    ]);
+  }
+  // ---------------- giving orders to the soldiers (AI) ----------------
+  const canOrder = () => me.job === 'army' || me.is_admin;
+  const bigBoss = () => isCommander() || me.is_admin;
+  const orderLog = [];
+  const VEH_WORDS = [['tank', /دباب/], ['apc', /مدرع/], ['army_jeep', /همر|جيب/], ['army_truck', /شاحن/], ['heli', /هليكو|هيلي/], ['drone', /درون|مسير/], ['launcher', /راجم/]];
+  // a simple reader for when the AI is not available
+  function parseOrder(t) {
+    const has = (re) => re.test(t);
+    let action = 'none';
+    if (has(/قصف|اضربو|اضرب |مدفع|ارمو/)) action = 'fire';
+    else if (has(/هاجم|اهجم|دمّر|دمر|العدو|قاتلو/)) action = 'attack';
+    else if (has(/انزل|نزلو/)) action = 'dismount';
+    else if (has(/اركب|ركبو/)) action = 'mount';
+    else if (has(/ساعد|بلاغ|الشرطة/)) action = 'help';
+    else if (has(/دوري|دوّر/)) action = 'patrol';
+    else if (has(/اصطف|طابور|صفّو|صفو/)) action = 'line';
+    else if (has(/تحية|تحيّة|سلام|سلّمو/)) action = 'salute';
+    else if (has(/احرس|حراس|أمّن|امنو|أمنو/)) action = 'guard';
+    else if (has(/ارجع|انصرف|انصراف|استريح|استريحو/)) action = 'base';
+    else if (has(/وقف|اثبت|مكانك/)) action = 'stop';
+    else if (has(/اتبع|ورا|وراي|معي|لحقو|الحقو/)) action = 'follow';
+    else if (has(/تعال|عندي/)) action = 'come';
+    else if (has(/روح|اذهب|توجه/)) action = 'goto';
+    let place = '';
+    for (const pl of LC.places) if (pl.name && t.indexOf(pl.name.replace(/^ال/, '')) >= 0) { place = pl.id; break; }
+    let vehicle = '';
+    for (const [k, re] of VEH_WORDS) if (re.test(t)) { vehicle = k; break; }
+    const who = /كلكم|الكل|شباب|الفرقة|الجنود|جماعة|يا جيش/.test(t) ? 'all' : /أنت|انت\b/.test(t) ? 'one' : 'all';
+    const replies = { none: 'تحت أمرك 🫡', follow: 'أمرك! وراك على طول 🫡', come: 'جايينك الحين!', goto: 'تمام، متوجهين!', guard: 'عُلم! بنحرس المكان', patrol: 'دورية في المدينة، تمام', attack: 'هجوم! على العدو 💥', mount: 'نركب المركبات! 🪖', dismount: 'نازلين!', line: 'اصطفاف! 🫡', salute: '🫡 تحية عسكرية!', base: 'راجعين القاعدة', stop: 'ثابتين مكاننا!', help: 'متوجهين للبلاغ!', fire: 'جاري القصف! 💥' };
+    return { action, place, vehicle, who, reply: replies[action] };
+  }
+  function orderPlaces() { return LC.places.filter((p) => p.id !== 'shop').map((p) => ({ id: p.id, name: p.name })); }
+  async function giveOrder(text, soldier) {
+    let res = null;
+    try { res = await net.armyOrder(text, { places: orderPlaces(), commander: bigBoss(), soldier: soldier ? { name: soldier.name, title: soldier.title, persona: soldier.persona } : null }); } catch (e) { res = null; }
+    if (!res || res.reason || !res.action) { const slow = res && res.reason === 'slow_down'; res = parseOrder(text); if (slow) res.reply = 'خفّ علينا شوي يا قائد 😅 — ' + res.reply; }
+    return execOrder(res, soldier);
+  }
+  function execOrder(res, soldier) {
+    const f = focus(), a = inCar && myCar ? myCar.a : player.a;
+    let reply = res.reply || 'أمرك!';
+    if (res.action === 'none') return reply;
+    let ids;
+    if (res.who === 'one' && soldier) ids = [soldier.id];
+    else ids = LC.Army.pickSquad(f.x, f.y, bigBoss() ? 0 : 4);
+    if (soldier && ids.indexOf(soldier.id) < 0) ids.unshift(soldier.id);
+    const pl = res.place && LC.placeById[res.place];
+    const spot = pl ? { x: pl.x, y: pl.y } : { x: f.x, y: f.y };
+    let o = null;
+    switch (res.action) {
+      case 'follow': o = { act: 'follow', by: me.id }; break;
+      case 'come': o = { act: 'guard', x: f.x, y: f.y }; break;
+      case 'goto': o = pl ? { act: 'goto', x: pl.x, y: pl.y } : { act: 'guard', x: f.x, y: f.y }; break;
+      case 'guard': o = { act: 'guard', x: spot.x, y: spot.y }; break;
+      case 'patrol': o = { act: 'patrol', seed: (Math.random() * 1e6) | 0 }; break;
+      case 'attack':
+        if (!LC.Army.war()) { reply += ' — ما فيه عدو الحين، بنحرس مكانك'; o = { act: 'guard', x: f.x, y: f.y }; }
+        else o = { act: 'attack', x: f.x, y: f.y };
+        break;
+      case 'mount': o = { act: 'mount', veh: res.vehicle || '' }; break;
+      case 'dismount': o = { act: 'dismount' }; break;
+      case 'line': o = { act: 'line', x: f.x + Math.cos(a) * 110, y: f.y + Math.sin(a) * 110, a }; break;
+      case 'salute': o = { act: 'salute' }; break;
+      case 'base': o = { act: 'base' }; break;
+      case 'stop': o = { act: 'hold' }; break;
+      case 'help': {
+        const sc = LC.Scenes.nearestOpen(f.x, f.y, ['police', 'medic', 'mechanic']);
+        if (!sc) { reply += ' — ما فيه بلاغات قريبة الحين، بنمشي معك'; o = { act: 'follow', by: me.id }; }
+        else o = { act: 'help', sc: sc.id, x: sc.focus.x, y: sc.focus.y };
+        break;
+      }
+      case 'fire': {
+        const tg = pl ? spot : waypoint ? { x: waypoint.x, y: waypoint.y } : { x: f.x + Math.cos(a) * 380, y: f.y + Math.sin(a) * 380 };
+        if (!LC.Army.canFire(tg.x, tg.y)) return reply = '🚫 القصف مسموح بس داخل القاعدة أو وقت الحرب يا قائد';
+        if (!bigBoss() && rankOf('army').l < 2) return '🔒 القصف المدفعي من رتبة «رقيب» أو بأمر القائد';
+        LC.Army.barrage(tg.x, tg.y, true);
+        net.send('e', { k: 'sqf', x: Math.round(tg.x), y: Math.round(tg.y) });
+        addChat(null, '💥 ' + me.name + ' أمر بقصف مدفعي', true);
+        return reply;
+      }
+      default: return reply;
+    }
+    if (o.act === 'mount' && o.veh && LC.VEH[o.veh] && !bigBoss() && LC.VEH[o.veh].rank > rankOf('army').l) { o.veh = 'army_jeep'; reply += ' (رتبتك تسمح بالهمر بس)'; }
+    LC.Army.order(ids, Object.assign({ mine: true }, o));
+    net.send('e', { k: 'sq', ids, o: Object.assign({}, o, { mine: false }) });
+    const s0 = LC.Army.soldiers[ids[0]];
+    if (s0) { s0.bubble = reply.slice(0, 60); s0.bubbleT = performance.now(); }
+    sfx.chat();
+    return reply + ' (' + ids.length + (ids.length === 1 ? ' جندي' : ' جنود') + ')';
+  }
+  function orderSheet(soldier) {
+    if (!canOrder()) return toast('⛔ الجنود ياخذون أوامر من العسكريين بس', 'bad');
+    const box = el('div', { class: 'npcchat' });
+    const draw = () => {
+      box.innerHTML = '';
+      if (!orderLog.length) box.append(el('div', { class: 'cm sys' }, 'اكتب أي أمر بكلامك: «اتبعوني»، «احرسوا المستشفى»، «اركبوا الدبابات وهاجموا العدو»…'));
+      for (let i = orderLog.length - 1; i >= 0; i--) box.append(el('div', { class: 'cm ' + orderLog[i].who }, orderLog[i].t));
+    };
+    const inp = el('input', { class: 'field', maxlength: '160', placeholder: soldier ? 'أمر لـ' + soldier.name.split(' ')[0] + ' أو للكل…' : 'أمر للفرقة…' });
+    let busy = false;
+    const send = async (txt) => {
+      const t = (txt || inp.value).trim();
+      if (!t || busy) return;
+      busy = true; inp.value = '';
+      orderLog.push({ who: 'me', t }, { who: 'them', t: '📻 …' }); draw();
+      const r = await giveOrder(t, soldier);
+      orderLog.pop(); orderLog.push({ who: 'them', t: '🪖 ' + r });
+      if (orderLog.length > 30) orderLog.splice(0, orderLog.length - 30);
+      busy = false; draw();
+    };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
+    const Q = ['اتبعوني', 'تعالوا عندي', 'احرسوا هنا', 'اركبوا الدبابات', 'هاجموا العدو', 'سووا دورية في المدينة', 'ساعدوا الشرطة في البلاغات', 'اصطفوا قدامي', 'تحية عسكرية', 'ارجعوا القاعدة'];
+    const chips = el('div', { class: 'adm-wrap', style: 'margin-top:6px' }, ...Q.map((q) => el('button', { class: 'btn', style: 'flex:1 1 45%;font-size:12px;padding:7px 4px', onclick: () => send(q) }, q)));
+    draw();
+    openSheet(soldier ? '🎖️ أوامر لـ' + soldier.name.split(' ')[0] : '📻 لاسلكي الجيش', [
+      el('div', { class: 'note' }, (bigBoss() ? '⭐ أنت القائد: أوامرك لكل الجنود.' : '🪖 أوامرك توصل لأقرب 4 جنود منك.') + ' اكتب بكلامك العادي، الذكاء الاصطناعي يفهمك.'),
+      el('div', { class: 'chatrow' }, inp, el('button', { class: 'btn green', onclick: () => send() }, '📻 أرسل')),
+      chips, box,
     ]);
   }
 
@@ -2083,6 +2217,7 @@
       }
       drawCopsAt(cops, t);
       LC.Army.draw(ctx, t, vis, label, bubble);
+      LC.Scenes.draw(ctx, t, vis, label, bubble);
       for (const r of remotes.values()) if (r.cops) drawCopsAt(r.cops.map((q) => ({ x: q[0], y: q[1], a: q[2] })), t);
     }
 
@@ -2197,6 +2332,7 @@
     }
     if (myCar && !inCar) { const [x, y] = pt(myCar.x, myCar.y); mctx.fillText('🚗', x, y); }
     LC.City.drawMinimap(mctx, pt);
+    LC.Scenes.drawMinimap(mctx, pt);
     const a = inCar ? myCar.a : player.a;
     mctx.translate(S / 2, S / 2); mctx.rotate(a);
     mctx.fillStyle = '#fff'; mctx.strokeStyle = '#0f172a'; mctx.lineWidth = 1.5;
@@ -2505,6 +2641,7 @@
       LC.Life.update(Date.now(), dt, focus().x, focus().y);
       LC.Army.update(dt, Date.now(), focus().x, focus().y);
       LC.City.update(dt);
+      LC.Scenes.update(dt);
       fireCd = Math.max(0, fireCd - dt);
       if (firing) fireWeapon();
       if (warKills > 0 && !payBusy && Date.now() - lastPay > 12600) payWar();
@@ -2624,11 +2761,18 @@
     $('hud').classList.remove('hidden');
     kickBase = p.kicked_at || 0;
     setMe(p);
-    LC.City.init({
+    LC.Army.leaderPos = (id) => {
+      if (id === me.id) return inCar && myCar ? { x: myCar.x, y: myCar.y, a: myCar.a } : { x: player.x, y: player.y, a: player.a };
+      const r = remotes.get(id);
+      return r ? { x: r.x, y: r.y, a: r.a || 0 } : null;
+    };
+    const api = {
       me: () => me, setMe, net, toast, fail, sfx, el, item, openSheet, closeSheet, phoneShow, closePhone, money, focus, addChat, drawMarker, remotes, refreshMe, openHouse,
       setWaypoint: (x, y, label) => { waypoint = { x, y, label }; }, clearWaypoint: () => { waypoint = null; },
       shake: (s) => { cam.shake = Math.max(cam.shake, s); }, zoom: () => cam.z, myCar: () => myCar, inCar: () => inCar, playing: () => mode === 'play',
-    });
+    };
+    LC.City.init(api);
+    LC.Scenes.init(api);
     const saved = JSON.parse(localStorage.getItem('lc_pos2') || 'null');
     const h = myHouse();
     let spawn = saved && !LC.hits(saved.x, saved.y, 9) ? saved : me.house ? h : { x: LC.placeById.hall.x + (rand() - 0.5) * 80, y: LC.placeById.hall.y + 40 };
@@ -2652,5 +2796,5 @@
   applyCfg();
   checkAccount();
   requestAnimationFrame(frame);
-  window.LCdebug = { player, get me() { return me; }, get myCar() { return myCar; }, remotes, spawnCar, enterCar, exitCar, get inCar() { return inCar; }, startMission, get mission() { return mission; }, cops, npcs };
+  window.LCdebug = { player, get me() { return me; }, get myCar() { return myCar; }, remotes, spawnCar, enterCar, exitCar, get inCar() { return inCar; }, startMission, get mission() { return mission; }, cops, npcs, orderSheet, giveOrder };
 })();
