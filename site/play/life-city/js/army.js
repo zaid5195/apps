@@ -10,6 +10,8 @@
   const GX0 = 2548, GX1 = 2668;                      // gate and bridge, in line with a city road
   const BRIDGE = { x0: GX0, x1: GX1, y0: MW + 30, y1: BY0 + WALL };
   const BASE = { x0: BX0, y0: BY0, x1: BX1, y1: BY1 };
+  const SG0 = BX0 + 2720, SG1 = BX0 + 2860;           // south gate, toward the technology centre
+  LC.BASE_DIM = { BX0, BX1, BY0, BY1, WALL, SG0, SG1 };
   LC.WORLD = BY1 + 200;
   const A = (x, y) => ({ x: BX0 + x, y: BY0 + y });
   const rect = (x0, y0, x1, y1, extra) => Object.assign({ x0: BX0 + x0, y0: BY0 + y0, x1: BX0 + x1, y1: BY0 + y1 }, extra || {});
@@ -29,14 +31,14 @@
     { type: 'army_jeep', ...A(1220, 1260), a: -Math.PI / 2 },
     { type: 'jet', ...A(1950, 1280), a: -Math.PI / 2 }, { type: 'jet', ...A(2150, 1280), a: -Math.PI / 2 }, { type: 'jet', ...A(2350, 1280), a: -Math.PI / 2 },
     { type: 'heli', ...A(2560, 1280), a: -Math.PI / 2 },
-    { type: 'apc', ...A(1360, 1260), a: -Math.PI / 2 }, { type: 'launcher', ...A(2760, 1280), a: -Math.PI / 2 },
+    { type: 'apc', ...A(1360, 1260), a: -Math.PI / 2 }, { type: 'launcher', ...A(1560, 1280), a: -Math.PI / 2 },
   ];
   const solids = buildings.concat(parked.map((p) => ({ x0: p.x - 26, y0: p.y - 34, x1: p.x + 26, y1: p.y + 34 })));
   solids.push({ cx: BX0 + 2550, cy: BY0 + 880, r: 40 }); // radar dish
   const RUNWAY = rect(2880, 140, 3080, 2140);
   const HELIPADS = [A(1900, 620), A(2150, 620), A(2400, 620)];
   const PARADE = rect(860, 760, 1380, 960);
-  const RANGE = rect(140, 1520, 2780, 2240);
+  const RANGE = rect(140, 1520, 2700, 2240);
   const YARD = rect(860, 440, 1380, 700);
   LC.BASE = BASE; LC.RUNWAY = RUNWAY;
   LC.PARADE_C = { x: (PARADE.x0 + PARADE.x1) / 2, y: (PARADE.y0 + PARADE.y1) / 2 + 60 };
@@ -61,7 +63,8 @@
     if (y > MW + 40 && y < BY0 + WALL + 10 && x > GX0 - 90 && x < GX1 + 90) return x - r < GX0 || x + r > GX1;
     if (!inBase(x, y)) return outerHits(x, y, r);
     // outer wall with the gate on top
-    if (x - r < BX0 + WALL || x + r > BX1 - WALL || y + r > BY1 - WALL) return true;
+    if (x - r < BX0 + WALL || x + r > BX1 - WALL) return true;
+    if (y + r > BY1 - WALL && !(x - r > SG0 && x + r < SG1)) return true;
     if (y - r < BY0 + WALL && !(x - r > GX0 && x + r < GX1)) return true;
     for (const s of solids) {
       if (s.r) { if ((x - s.cx) ** 2 + (y - s.cy) ** 2 < (r + s.r) ** 2) return true; continue; }
@@ -95,6 +98,7 @@
     c.fillStyle = '#3a3f47';
     c.fillRect(GX0, BY0, GX1 - GX0, 1500); c.fillRect(BX0 + 100, BY0 + 1000, 3000, 100);
     c.fillRect(BX0 + 860, BY0 + 400, 520, 40); c.fillRect(BX0 + 1700, BY0 + 420, 1100, 60);
+    c.fillRect(SG0, BY0 + 1000, SG1 - SG0, BY1 - BY0 - 1000);
     c.fillStyle = 'rgba(248,250,252,0.7)';
     for (let y = BY0 + 20; y < BY0 + 1480; y += 50) c.fillRect((GX0 + GX1) / 2 - 2, y, 4, 24);
     for (let x = BX0 + 120; x < BX0 + 3080; x += 50) c.fillRect(x, BY0 + 1048, 24, 4);
@@ -134,7 +138,7 @@
     // walls, watch towers, gate
     c.fillStyle = '#57534e';
     c.fillRect(BX0, BY0, GX0 - BX0, WALL); c.fillRect(GX1, BY0, BX1 - GX1, WALL);
-    c.fillRect(BX0, BY1 - WALL, BX1 - BX0, WALL); c.fillRect(BX0, BY0, WALL, BY1 - BY0); c.fillRect(BX1 - WALL, BY0, WALL, BY1 - BY0);
+    c.fillRect(BX0, BY1 - WALL, SG0 - BX0, WALL); c.fillRect(SG1, BY1 - WALL, BX1 - SG1, WALL); c.fillRect(BX0, BY0, WALL, BY1 - BY0); c.fillRect(BX1 - WALL, BY0, WALL, BY1 - BY0);
     c.strokeStyle = '#a8a29e'; c.lineWidth = 2; c.setLineDash([6, 6]);
     c.strokeRect(BX0 + 4, BY0 + 4, BX1 - BX0 - 8, BY1 - BY0 - 8); c.setLineDash([]);
     for (const [tx, ty] of [[BX0, BY0], [BX1 - 50, BY0], [BX0, BY1 - 50], [BX1 - 50, BY1 - 50], [GX0 - 60, BY0 - 14], [GX1 + 10, BY0 - 14]]) {
@@ -334,8 +338,9 @@
   }
   Army.boom = boom;
   // a shot from (x,y) toward (tx,ty); mine = this player fired it (it can damage things)
+  Army.rangeMult = () => 1; Army.dmgMult = () => 1; // the technology centre replaces these
   Army.fire = function (x, y, tx, ty, w, mine, obj) {
-    const W = LC.WEAPONS[w], a = Math.atan2(ty - y, tx - x), d = Math.min(W.range, Math.hypot(tx - x, ty - y));
+    const W = LC.WEAPONS[w], a = Math.atan2(ty - y, tx - x), d = Math.min(W.range * (mine ? Army.rangeMult() : 1), Math.hypot(tx - x, ty - y));
     shots.push({ x, y, a, w, life: d / W.sp + (obj ? 0.8 : 0), mine, obj: obj || null, trail: [] });
   };
   // a guided shot: steer toward its target; mine shots blow up next to anything they can hurt
@@ -355,7 +360,7 @@
   }
   // the best thing to aim at: enemies first, then range targets, inside a cone in front
   Army.aim = function (x, y, a, w) {
-    const W = LC.WEAPONS[w];
+    const W = Object.assign({}, LC.WEAPONS[w]); W.range *= Army.rangeMult();
     let best = null, bs = 1e9;
     const consider = (o, kind) => {
       const d = Math.hypot(o.x - x, o.y - y);
@@ -371,7 +376,7 @@
     if (best) return { x: best.x, y: best.y, lock: true, obj: best };
     return { x: x + Math.cos(a) * W.range, y: y + Math.sin(a) * W.range, lock: false };
   };
-  Army.canFire = (x, y) => (x > BX0 && x < BX1 && y > BY0 && y < BY1) || !!(war && Date.now() < war.until);
+  Army.canFire = (x, y) => LC.inBase(x, y) || !!(war && Date.now() < war.until);
 
   function impact(s) {
     const W = LC.WEAPONS[s.w];
@@ -383,7 +388,7 @@
       if (Army.onKill) Army.onKill({ kind: 'target' });
     }
     if (war) for (const e of war.units) if (!e.dead && Math.hypot(e.x - s.x, e.y - s.y) < W.r + 24) {
-      e.hp -= W.dmg; e.hit = performance.now();
+      e.hp -= W.dmg * Army.dmgMult(); e.hit = performance.now();
       if (e.hp <= 0) { killUnit(e.i, s.mine); }
     }
   }
@@ -415,6 +420,7 @@
     mk('post', 'مدرّب الرماية', { hx: BX0 + 1700, hy: BY0 + 1480 }); mk('post', 'فني طائرات', { hx: BX0 + 2120, hy: BY0 + 480 });
     mk('post', 'طيار', { hx: BX0 + 2380, hy: BY0 + 480 }); mk('post', 'مراقب البرج', { hx: BX0 + 2660, hy: BY0 + 850 });
     for (let k = 0; k < 8; k++) mk('squad', null, { hx: BX0 + 180 + k * 62, hy: BY0 + 515, k });
+    Army.addSoldier = mk;
   }
   Army.soldiers = soldiers;
   const LINES = {
@@ -422,6 +428,7 @@
     march: ['يمين… يسار… 🥁', 'واحد! اثنين!', 'الله… الوطن… 🇸🇦'],
     squad: ['جاهزين يا قائد! 🫡', 'ننتظر الأوامر', 'الفرقة مستعدة ⭐'],
     ordered: ['أمرك يا قائد! 🫡', 'تمام، ماشيين', 'الفرقة متحركة', 'عُلم! ✅'],
+    sci: ['التجربة الجاية بتكون تاريخية 🔬', 'الليزر جاهز للاختبار ⚡', 'لا تلمس شي هنا لو سمحت 😅', 'المعادلة صحيحة… أظن 🧮', 'الروبوت الجديد يحتاج تحديث 🤖'],
     post: ['جاهزين للأوامر ⭐', 'التدريب اليوم شديد', 'ودي أطير بالمقاتلة ✈️', 'الدبابة الجديدة وحش 💪'],
   };
   function updateSoldiers(dt, nowMs, fx, fy) {
@@ -492,7 +499,7 @@
   // the soldiers that would answer: all of them (commander), or the nearest few
   Army.pickSquad = function (x, y, n, oneId) {
     if (oneId != null) return [oneId];
-    const pool = soldiers.filter((s) => s.role !== 'guard').map((s) => ({ id: s.id, d: Math.hypot(s.x - x, s.y - y) })).sort((a, b) => a.d - b.d);
+    const pool = soldiers.filter((s) => s.role !== 'guard' && s.role !== 'sci').map((s) => ({ id: s.id, d: Math.hypot(s.x - x, s.y - y) })).sort((a, b) => a.d - b.d);
     return pool.slice(0, n || pool.length).map((p) => p.id);
   };
   Army.squadState = () => soldiers.filter((s) => s.ord).length;
@@ -713,7 +720,7 @@
         if (bubble && s.bubble && tp - s.bubbleT < 4500) bubble(s.bubble, s.x, s.y - 52);
         continue;
       }
-      LC.drawPerson(c, s.x, s.y, s.a, s.skin, s.moving ? s.walk : 0, 'army');
+      LC.drawPerson(c, s.x, s.y, s.a, s.skin, s.moving ? s.walk : 0, s.look || 'army');
       if (s.salute > tp || (s.ord && !s.moving && s.ord.act === 'line')) { c.font = '15px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('🫡', s.x + 12, s.y - 14); }
       if (label && (s.role !== 'march' || s.ord)) label((s.ord ? '🪖 ' : '') + s.name.split(' ')[0], s.x, s.y - 22, '#d9f99d', 10);
       if (bubble && s.bubble && tp - s.bubbleT < 4500) bubble(s.bubble, s.x, s.y - 34);
@@ -728,7 +735,8 @@
       c.fillStyle = p.c + (0.45 * (1 - p.t / p.life)).toFixed(3) + ')'; c.beginPath(); c.arc(p.x, p.y, p.r, 0, 7); c.fill();
     }
     for (const s of shots) {
-      c.strokeStyle = s.enemy ? 'rgba(248,113,113,0.7)' : 'rgba(253,224,71,0.8)'; c.lineWidth = s.w === 'shell' ? 4 : 3;
+      const sw = LC.WEAPONS[s.w];
+      c.strokeStyle = s.enemy ? 'rgba(248,113,113,0.7)' : sw.color || 'rgba(253,224,71,0.8)'; c.lineWidth = sw.width || (s.w === 'shell' ? 4 : 3);
       c.beginPath(); s.trail.forEach(([x, y], k) => (k ? c.lineTo(x, y) : c.moveTo(x, y))); c.lineTo(s.x, s.y); c.stroke();
       c.fillStyle = '#fff7ed'; c.beginPath(); c.arc(s.x, s.y, 3.5, 0, 7); c.fill();
     }

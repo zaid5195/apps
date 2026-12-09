@@ -523,10 +523,10 @@
     const f = myCar;
     if (!LC.Army.canFire(f.x, f.y)) { fireCd = 1.5; return toast('🚫 السلاح يشتغل بس داخل القاعدة العسكرية أو وقت الحرب', 'bad'); }
     const W = LC.WEAPONS[d.weapon];
-    fireCd = W.cd;
+    fireCd = W.cd * LC.Tech.reloadMult();
     const tg = LC.Army.aim(f.x, f.y, f.a, d.weapon);
     const sx = f.x + Math.cos(f.a) * d.L / 2, sy = f.y + Math.sin(f.a) * d.L / 2;
-    if (d.mil === 'tank' || d.mil === 'apc' || d.mil === 'launcher') myCar.turret = Math.atan2(tg.y - f.y, tg.x - f.x);
+    if (!d.air) myCar.turret = Math.atan2(tg.y - f.y, tg.x - f.x);
     const n = W.multi || 1;
     for (let k = 0; k < n; k++) {
       const ox = (k - (n - 1) / 2) * 40 * Math.cos(f.a + Math.PI / 2), oy = (k - (n - 1) / 2) * 40 * Math.sin(f.a + Math.PI / 2);
@@ -551,7 +551,7 @@
   LC.Army.onEnemyHit = function (x, y, r) {
     const f = focus();
     if (Math.hypot(x - f.x, y - f.y) > r + 30) return;
-    if (inCar && myCar) { myCar.dmg = Math.min(1, myCar.dmg + 0.12); toast('💥 انصبت مركبتك! ' + Math.round((1 - myCar.dmg) * 100) + '%', 'bad'); }
+    if (inCar && myCar) { myCar.dmg = Math.min(1, myCar.dmg + 0.12 * LC.Tech.armorMult()); toast('💥 انصبت مركبتك! ' + Math.round((1 - myCar.dmg) * 100) + '%', 'bad'); }
     else toast('💥 الانفجار قريب منك! احتمِ', 'bad');
   };
   LC.Army.onKill = function (k) {
@@ -1060,6 +1060,7 @@
     if (!e || !me) return;
     if (LC.City.onEvent(e)) return;
     if (LC.Scenes.onEvent(e)) return;
+    if (LC.Tech.onEvent(e)) return;
     if (e.k === 'sq' && Array.isArray(e.ids) && e.o) { LC.Army.order(e.ids.slice(0, 40), e.o); return; }
     if (e.k === 'sqf') { LC.Army.barrage(e.x, e.y, false); return; }
     if (e.k === 'horn') { const f = focus(); const d = Math.hypot(e.x - f.x, e.y - f.y); if (d < 700) sfx.horn(0.1 * (1 - d / 700)); return; }
@@ -1203,6 +1204,8 @@
     if (pl.id === 'armory') return armoryMenu('ground');
     if (pl.id === 'airbase') return armoryMenu('air');
     if (pl.id === 'range') return rangeMenu();
+    if (pl.id === 'techlab') return LC.Tech.labMenu();
+    if (pl.id === 'techfactory') return armoryMenu('tech');
   }
   function jobMenu() {
     const nodes = [el('div', { class: 'note' }, 'اختر وظيفتك. بعد ما تختار تطلع لك مركبة العمل جنبك وتبدأ المهمات. الراتب يوصل كل 10 دقايق.')];
@@ -1309,19 +1312,22 @@
 
   // ---------------- the army ----------------
   const isCommander = () => me.seat === 'army_commander';
+  LC.rankLevel = (job) => rankOf(job).l;
   function armyAllowed(type) {
+    if (LC.VEH[type].tech && !LC.Tech.has(LC.VEH[type].tech)) return false;
     if (me.is_admin || isCommander()) return true;
     return me.job === 'army' && rankOf('army').l >= LC.VEH[type].rank;
   }
   function armoryMenu(kind) {
-    const title = kind === 'air' ? '✈️ القاعدة الجوية' : '🔫 مستودع الأسلحة';
+    const title = kind === 'air' ? '✈️ القاعدة الجوية' : kind === 'tech' ? '🏭 مصنع الأسلحة المتقدمة' : '🔫 مستودع الأسلحة';
     if (me.job !== 'army' && !me.is_admin) return openSheet(title, [el('div', { class: 'note' }, '⛔ هذا للعسكريين بس. انضم للجيش من مبنى قيادة الجيش ⭐')]);
     const list = el('div', { class: 'list' });
-    for (const t of kind === 'air' ? ['drone', 'heli', 'jet'] : ['army_jeep', 'army_truck', 'apc', 'tank', 'launcher']) {
-      const v = LC.VEH[t], ok = armyAllowed(t);
+    for (const t of kind === 'air' ? LC.ARMY_AIR : kind === 'tech' ? LC.ARMY_TECH : LC.ARMY_GROUND) {
+      const v = LC.VEH[t], ok = armyAllowed(t), noTech = v.tech && !LC.Tech.has(v.tech);
       list.append(item({ em: v.emoji, title: v.name + (v.weapon ? ' · ' + LC.WEAPONS[v.weapon].name : ''),
-        sub: ok ? 'السرعة ' + Math.round(v.max / 2) + ' كم/س' + (v.air ? ' · تطير' : '') : '🔒 تحتاج رتبة «' + RANKS.army[v.rank] + '»', cls: ok ? '' : 'dim', price: ok ? 'طلّعها' : '🔒',
+        sub: ok ? 'السرعة ' + Math.round(v.max / 2) + ' كم/س' + (v.air ? ' · تطير' : '') : noTech ? '🔬 تحتاج تطوير «' + LC.Tech.TECHS[v.tech].name + '» في مختبر الأبحاث' : '🔒 تحتاج رتبة «' + RANKS.army[v.rank] + '»', cls: ok ? '' : 'dim', price: ok ? 'طلّعها' : '🔒',
         onClick: () => {
+          if (noTech) return toast('🔬 لازم الجيش يطوّر «' + LC.Tech.TECHS[v.tech].name + '» في مختبر الأبحاث أول', 'bad');
           if (!ok) return toast('🔒 لازم توصل رتبة «' + RANKS.army[v.rank] + '» أو القائد يرقّيك', 'bad');
           closeSheet(); spawnCar(t);
           if (v.air === 'jet') toast('✈️ اضغط بنزين على المدرج لين تطير. 🔥 للصواريخ، 🚶 للهبوط على المدرج', 'good', 6000);
@@ -1329,7 +1335,7 @@
           else if (v.weapon) toast('🪖 اضغط 🔥 للإطلاق — التصويب تلقائي على أقرب هدف قدامك', 'good', 5000);
         } }));
     }
-    openSheet(title, [el('div', { class: 'note' }, kind === 'air' ? 'الهليكوبتر تطير من المهبط، والطيارة تقلع من المدرج. السلاح يشتغل داخل القاعدة أو وقت الحرب.' : 'المركبات العسكرية. كل ما ارتفعت رتبتك فتحت مركبات أقوى.'), list]);
+    openSheet(title, [el('div', { class: 'note' }, kind === 'tech' ? 'أسلحة المستقبل: كل وحدة تنفتح لما الجيش يطوّرها في مختبر الأبحاث 🔬. الطيارات تطلع على المدرج التجريبي.' : kind === 'air' ? 'الهليكوبتر تطير من المهبط، والطيارة تقلع من المدرج. السلاح يشتغل داخل القاعدة أو وقت الحرب.' : 'المركبات العسكرية. كل ما ارتفعت رتبتك فتحت مركبات أقوى.'), list]);
   }
   function rangeMenu() {
     const nodes = [el('div', { class: 'note' }, '🎯 ادخل الميدان بدبابة أو هليكوبتر أو طيارة واضغط 🔥. التصويب تلقائي على أقرب هدف قدامك. الأهداف ترجع بعد شوي.')];
@@ -1409,13 +1415,14 @@
     return nodes;
   }
   function talkSoldier(s) {
-    const act = s.role === 'march' ? 'يتدرب على المشي العسكري في ساحة العرض' : s.role === 'guard' ? 'يحرس بوابة القاعدة' : 'في مناوبته بالقاعدة';
-    openSheet('🪖 ' + s.name, [
+    const sci = s.role === 'sci';
+    const act = sci ? 'يشتغل على تطوير الأسلحة في مركز التكنولوجيا العسكرية' : s.role === 'march' ? 'يتدرب على المشي العسكري في ساحة العرض' : s.role === 'guard' ? 'يحرس بوابة القاعدة' : 'في مناوبته بالقاعدة';
+    openSheet((sci ? '🔬 ' : '🪖 ') + s.name, [
       el('div', { class: 'npcsay' }, '«' + (s.bubble && performance.now() - s.bubbleT < 8000 ? s.bubble : 'تحية عسكرية 🫡') + '»'),
       el('div', { class: 'note' }, '👤 ' + s.title + ' · ' + s.age + ' سنة · ' + act),
       el('div', { class: 'list' },
-        canOrder() ? item({ em: '🎖️', title: 'أعطه أمر', sub: 'اكتب أي أمر ويسويه (هو أو الفرقة)', onClick: () => orderSheet(s) }) : null,
-        item({ em: '💬', title: 'دردش معه', sub: 'يرد عليك بشخصيته', onClick: () => chatWith({ id: 'S' + s.id, name: s.name, title: s.title + ' في الجيش', age: s.age, woman: false, persona: s.persona, activity: act }, s) }),
+        canOrder() && !sci ? item({ em: '🎖️', title: 'أعطه أمر', sub: 'اكتب أي أمر ويسويه (هو أو الفرقة)', onClick: () => orderSheet(s) }) : null,
+        item({ em: '💬', title: 'دردش معه', sub: 'يرد عليك بشخصيته', onClick: () => chatWith({ id: 'S' + s.id, name: s.name, title: s.title + (sci ? ' في مركز التكنولوجيا العسكرية' : ' في الجيش'), age: s.age, woman: false, persona: s.persona, activity: act }, s) }),
         item({ em: '👋', title: 'مع السلامة', onClick: closeSheet })),
     ]);
   }
@@ -1423,7 +1430,7 @@
   const canOrder = () => me.job === 'army' || me.is_admin;
   const bigBoss = () => isCommander() || me.is_admin;
   const orderLog = [];
-  const VEH_WORDS = [['tank', /دباب/], ['apc', /مدرع/], ['army_jeep', /همر|جيب/], ['army_truck', /شاحن/], ['heli', /هليكو|هيلي/], ['drone', /درون|مسير/], ['launcher', /راجم/]];
+  const VEH_WORDS = [['heavy_tank', /ثقيل/], ['laser_tank', /ليزر/], ['mech', /روبوت/], ['howitzer', /هاوتزر|مدافع|مدفع/], ['sam', /دفاع جوي|باتريوت/], ['scout', /استطلاع/], ['tank', /دباب/], ['apc', /مدرع/], ['army_jeep', /همر|جيب/], ['army_truck', /شاحن/], ['heli', /هليكو|هيلي/], ['drone', /درون|مسير/], ['launcher', /راجم/]];
   // a simple reader for when the AI is not available
   function parseOrder(t) {
     const has = (re) => re.test(t);
@@ -1478,7 +1485,9 @@
         if (!LC.Army.war()) { reply += ' — ما فيه عدو الحين، بنحرس مكانك'; o = { act: 'guard', x: f.x, y: f.y }; }
         else o = { act: 'attack', x: f.x, y: f.y };
         break;
-      case 'mount': o = { act: 'mount', veh: res.vehicle || '' }; break;
+      case 'mount':
+        if (res.vehicle && LC.VEH[res.vehicle] && LC.VEH[res.vehicle].tech && !LC.Tech.has(LC.VEH[res.vehicle].tech)) return '🔬 هذي لسه ما طوّرناها يا قائد! طوّرها في مختبر الأبحاث';
+        o = { act: 'mount', veh: res.vehicle || '' }; break;
       case 'dismount': o = { act: 'dismount' }; break;
       case 'line': o = { act: 'line', x: f.x + Math.cos(a) * 110, y: f.y + Math.sin(a) * 110, a }; break;
       case 'salute': o = { act: 'salute' }; break;
@@ -2218,6 +2227,7 @@
       drawCopsAt(cops, t);
       LC.Army.draw(ctx, t, vis, label, bubble);
       LC.Scenes.draw(ctx, t, vis, label, bubble);
+      LC.Tech.draw(ctx, t, vis);
       for (const r of remotes.values()) if (r.cops) drawCopsAt(r.cops.map((q) => ({ x: q[0], y: q[1], a: q[2] })), t);
     }
 
@@ -2269,6 +2279,7 @@
     if (mode === 'play') {
       // explosions, aircraft and smoke on top of the night
       LC.Army.drawAir(ctx, t, vis, label);
+      LC.Tech.drawAir(ctx, t, vis);
       LC.Army.warLabel(ctx, vis, label);
       // names and chat bubbles on top of the night
       const now = performance.now();
@@ -2333,6 +2344,7 @@
     if (myCar && !inCar) { const [x, y] = pt(myCar.x, myCar.y); mctx.fillText('🚗', x, y); }
     LC.City.drawMinimap(mctx, pt);
     LC.Scenes.drawMinimap(mctx, pt);
+    LC.Tech.drawMinimap(mctx, pt);
     const a = inCar ? myCar.a : player.a;
     mctx.translate(S / 2, S / 2); mctx.rotate(a);
     mctx.fillStyle = '#fff'; mctx.strokeStyle = '#0f172a'; mctx.lineWidth = 1.5;
@@ -2642,6 +2654,7 @@
       LC.Army.update(dt, Date.now(), focus().x, focus().y);
       LC.City.update(dt);
       LC.Scenes.update(dt);
+      LC.Tech.update(dt);
       fireCd = Math.max(0, fireCd - dt);
       if (firing) fireWeapon();
       if (warKills > 0 && !payBusy && Date.now() - lastPay > 12600) payWar();
@@ -2773,6 +2786,7 @@
     };
     LC.City.init(api);
     LC.Scenes.init(api);
+    LC.Tech.init(api);
     const saved = JSON.parse(localStorage.getItem('lc_pos2') || 'null');
     const h = myHouse();
     let spawn = saved && !LC.hits(saved.x, saved.y, 9) ? saved : me.house ? h : { x: LC.placeById.hall.x + (rand() - 0.5) * 80, y: LC.placeById.hall.y + 40 };
