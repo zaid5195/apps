@@ -559,7 +559,7 @@
     if (needVehicle()) return;
     if (m.stage === 'pick' && arrived()) { m.stage = 'drop'; m.from = { x: m.target.x, y: m.target.y }; m.target = LC.randomSidewalk(rand, m.from.x, m.from.y, 900); toast('🙋 الزبون ركب! وصّله', 'good'); }
     else if (m.stage === 'drop' && arrived()) finishTrip(dist(m.from, m.target));
-    else if (m.stage === 'load' && arrived(80)) { m.stage = 'deliver'; m.from = { x: m.target.x, y: m.target.y }; const hs = LC.houses.filter((h) => dist(h, m.from) > 700); m.target = hs[(rand() * hs.length) | 0]; toast('📦 استلمت الطلب', 'good'); }
+    else if (m.stage === 'load' && arrived(80)) { m.stage = 'deliver'; m.from = { x: m.target.x, y: m.target.y }; const hs = LC.houses.filter((h) => dist(h, m.from) > 700 && dist(h, m.from) < 2400); m.target = hs[(rand() * hs.length) | 0]; toast('📦 استلمت الطلب', 'good'); }
     else if (m.stage === 'deliver' && arrived(80)) finishTrip(dist(m.from, m.target));
     else if (m.stage === 'call' && arrived()) { m.stage = 'treat'; m.treat = 0; }
     else if (m.stage === 'treat') {
@@ -670,13 +670,14 @@
   let lastSend = 0, lastSent = '', knownCount = 0;
   function sendState(now) {
     const f = focus();
-    const interval = (inCar && Math.abs(myCar.v) > 5) || player.moving ? 160 : 2000;
+    const interval = (inCar && Math.abs(myCar.v) > 5) || player.moving || cops.length ? 160 : 2000;
     if (now - lastSend < interval) return;
     const st = {
       i: me.id, x: Math.round(f.x), y: Math.round(f.y), a: +(inCar ? myCar.a : player.a).toFixed(2),
       v: inCar ? myCar.type : '', sp: inCar ? Math.round(myCar.v) : 0, s: siren ? 1 : 0, w: player.moving ? 1 : 0,
       c: myCar && !inCar ? [myCar.type, Math.round(myCar.x), Math.round(myCar.y), +myCar.a.toFixed(2)] : 0,
       j: jailed() ? 1 : 0,
+      cp: cops.length ? cops.map((c) => [Math.round(c.x), Math.round(c.y), +c.a.toFixed(1)]) : 0,
     };
     const key = JSON.stringify(st);
     if (key === lastSent && now - lastSend < 4000) return;
@@ -703,7 +704,7 @@
     let r = remotes.get(s.i);
     if (!r) { r = { id: s.i, name: '…', skin: 0, job: 'none', x: s.x, y: s.y, tx: s.x, ty: s.y, a: s.a, ta: s.a, walk: 0 }; remotes.set(s.i, r); }
     if (r.x < -900 || Math.hypot(s.x - r.x, s.y - r.y) > 400) { r.x = s.x; r.y = s.y; r.a = s.a; }
-    r.tx = s.x; r.ty = s.y; r.ta = s.a; r.v = s.v || ''; r.sp = s.sp; r.s = s.s; r.w = s.w; r.car = s.c || 0; r.jail = s.j; r.seen = performance.now();
+    r.tx = s.x; r.ty = s.y; r.ta = s.a; r.v = s.v || ''; r.sp = s.sp; r.s = s.s; r.w = s.w; r.car = s.c || 0; r.jail = s.j; r.cops = s.cp || 0; r.seen = performance.now();
   };
   net.onChat = function (m) {
     if (!m || !m.m) return;
@@ -783,6 +784,7 @@
       for (const pl of LC.places) if (dist(f, pl) < pl.r + (inCar ? 26 : 0)) { action = { label: pl.emoji + ' ' + pl.name, fn: () => openPlace(pl) }; break; }
       const h = myHouse();
       if (!action && me && me.house && h && dist(f, h) < 40) action = { label: '🏠 بيتي', fn: openHouse };
+      if (!action && !inCar) for (const n of npcs) if (dist(f, n) < 46) { action = { label: '💬 ' + n.name, fn: () => talkTo(n) }; break; }
       if (!action && !inCar) {
         for (const r of remotes.values()) if (Math.hypot(r.x - player.x, r.y - player.y) < 46) { action = { label: '👤 ' + r.name, fn: () => playerCard(r) }; break; }
       }
@@ -1301,6 +1303,15 @@
     }
     for (const pd of peds) if (vis(pd.x, pd.y, 20)) LC.drawPerson(ctx, pd.x, pd.y, pd.a, pd.skin, pd.walk);
     for (const c of ai) if (vis(c.x, c.y, 40)) LC.drawCar(ctx, c.x, c.y, c.a, c.type, { color: c.type === 'car_city' ? c.color : null, brake: c.v < c.max * 0.5 });
+    if (mode === 'play') {
+      for (const n of npcs) if (vis(n.x, n.y, 30)) {
+        LC.drawPerson(ctx, n.x, n.y, n.a, n.skin, n.walk, n.job);
+        label('💬 ' + n.name, n.x, n.y - 24, '#fde68a', 11);
+        if (n.bubble && performance.now() - n.bubbleT < 4500) bubble(n.bubble, n.x, n.y - 36);
+      }
+      drawCopsAt(cops, t);
+      for (const r of remotes.values()) if (r.cops) drawCopsAt(r.cops.map((q) => ({ x: q[0], y: q[1], a: q[2] })), t);
+    }
 
     if (mode === 'play') {
       // other players
@@ -1333,6 +1344,7 @@
         dctx.fillStyle = g; dctx.beginPath(); dctx.arc(l.x, l.y, 120, 0, 7); dctx.fill();
       }
       for (const c of ai) if (vis(c.x, c.y, 200)) LC.carLight(dctx, c.x, c.y, c.a, c.type);
+      for (const c of cops) if (vis(c.x, c.y, 200)) LC.carLight(dctx, c.x, c.y, c.a, 'police');
       if (mode === 'play') {
         if (inCar) LC.carLight(dctx, myCar.x, myCar.y, myCar.a, myCar.type);
         for (const r of remotes.values()) if (r.v && vis(r.x, r.y, 200)) LC.carLight(dctx, r.x, r.y, r.a, r.v);
@@ -1389,6 +1401,7 @@
     const pt = (x, y) => [S / 2 + (x - f.x) * s, S / 2 + (y - f.y) * s];
     mctx.font = '11px sans-serif'; mctx.textAlign = 'center'; mctx.textBaseline = 'middle';
     for (const pl of LC.places) if (pl.id !== 'shop') { const [x, y] = pt(pl.x, pl.y); mctx.fillText(pl.emoji, x, y); }
+    if (((performance.now() / 300) | 0) % 2) for (const c of cops) { const [x, y] = pt(c.x, c.y); mctx.fillStyle = '#ef4444'; mctx.beginPath(); mctx.arc(x, y, 4, 0, 7); mctx.fill(); }
     for (const r of remotes.values()) { const [x, y] = pt(r.x, r.y); mctx.fillStyle = r.job === 'police' ? '#3b82f6' : '#e879f9'; mctx.beginPath(); mctx.arc(x, y, 3.5, 0, 7); mctx.fill(); }
     const tgt = (mission && mission.target && !needVehicle() && mission.target) || waypoint;
     if (tgt) {
@@ -1406,6 +1419,205 @@
     mctx.restore();
   }
   mm.addEventListener('click', () => { if (mode === 'play') phoneMap(); });
+
+
+  // ---------------- AI police: chase robbers when no real police is online ----------------
+  const cops = [];
+  let copArrest = 0, copBusy = false, copMsgAt = 0, lastCopSpawn = 0, copBeep = 0;
+  function realPolice() {
+    const t = performance.now();
+    for (const r of remotes.values()) if (r.job === 'police' && !r.jail && t - (r.seen || 0) < 30000) return true;
+    return false;
+  }
+  function wantCops() {
+    if (!me || !(me.wanted > 0) || jailed() || realPolice()) return 0;
+    return Math.min(3, 1 + (me.wanted >= 3 ? 1 : 0) + (me.wanted >= 5 ? 1 : 0));
+  }
+  function spawnCop() {
+    const f = focus();
+    for (let k = 0; k < 30; k++) {
+      const a = rand() * Math.PI * 2, d = 650 + rand() * 300;
+      const L = LC.nearestLane(clamp(f.x + Math.cos(a) * d, R, MW - R), clamp(f.y + Math.sin(a) * d, R, MW - R));
+      if (!L || LC.hits(L.x, L.y, 14) || Math.hypot(L.x - f.x, L.y - f.y) < 450) continue;
+      cops.push({ x: L.x, y: L.y, a: L.a, v: 0, foot: null, stuck: 0 });
+      return true;
+    }
+    return false;
+  }
+  const roadC = (v) => Math.round((v - R / 2) / P) * P + R / 2;
+  function copWaypoint(c, t) {
+    if (Math.hypot(t.x - c.x, t.y - c.y) < 200) return { x: t.x, y: t.y, direct: true };
+    const hy = roadC(c.y), vx = roadC(c.x), ty = roadC(t.y), tx = roadC(t.x);
+    const onH = Math.abs(c.y - hy) < R / 2 + 6, onV = Math.abs(c.x - vx) < R / 2 + 6;
+    const lim = (v) => clamp(v, R / 2, MW - R / 2);
+    let wp;
+    if (onH && hy === ty) wp = { x: lim(t.x), y: hy, h: true };
+    else if (onV && vx === tx) wp = { x: vx, y: lim(t.y), h: false };
+    else if (onH) wp = { x: tx, y: hy, h: true };
+    else if (onV) wp = { x: vx, y: ty, h: false };
+    else { const L = LC.nearestLane(c.x, c.y); return { x: L.x, y: L.y }; }
+    // keep to the right-hand lane
+    if (wp.h) wp.y += 24 * Math.sign(wp.x - c.x || 1); else wp.x -= 24 * Math.sign(wp.y - c.y || 1);
+    return wp;
+  }
+  function stepTo(o, tx, ty, sp, dt, r) {
+    const a = Math.atan2(ty - o.y, tx - o.x), d = Math.hypot(tx - o.x, ty - o.y);
+    const st = Math.min(d, sp * dt);
+    const nx = o.x + Math.cos(a) * st, ny = o.y + Math.sin(a) * st;
+    if (!LC.hits(nx, ny, r)) { o.x = nx; o.y = ny; }
+    else if (!LC.hits(nx, o.y, r)) o.x = nx;
+    else if (!LC.hits(o.x, ny, r)) o.y = ny;
+    o.a = a;
+    return st;
+  }
+  function updateCop(c, dt) {
+    const f = focus();
+    if (!inCar && !c.foot && Math.hypot(f.x - c.x, f.y - c.y) < 230) c.foot = { x: c.x, y: c.y, a: c.a, walk: 0 };
+    if (c.foot) {
+      c.v = Math.max(0, c.v - 500 * dt);
+      const o = c.foot, d = Math.hypot(f.x - o.x, f.y - o.y);
+      if ((inCar && d > 200) || d > 520) {
+        // back to the car (straight line: an officer never gets stuck behind a wall)
+        const dc = Math.hypot(c.x - o.x, c.y - o.y);
+        if (dc < 22) c.foot = null;
+        else { const st = Math.min(dc, 230 * dt); o.a = Math.atan2(c.y - o.y, c.x - o.x); o.x += Math.cos(o.a) * st; o.y += Math.sin(o.a) * st; o.walk += st * 0.09; }
+      } else o.walk += stepTo(o, f.x, f.y, 162, dt, 7) * 0.09;
+      return;
+    }
+    const wp = copWaypoint(c, f);
+    const ta = Math.atan2(wp.y - c.y, wp.x - c.x), diff = angDiff(ta, c.a);
+    c.a += clamp(diff, -3.4 * dt, 3.4 * dt);
+    const maxV = 190 * (1 - Math.min(Math.abs(diff), 1.3) / 1.8);
+    const want = wp.direct && Math.hypot(wp.x - c.x, wp.y - c.y) < 70 ? (inCar && myCar ? Math.abs(myCar.v) : 0) : maxV;
+    c.v += clamp(want - c.v, -520 * dt, 240 * dt);
+    const nx = c.x + Math.cos(c.a) * c.v * dt, ny = c.y + Math.sin(c.a) * c.v * dt;
+    if (!LC.hits(nx, ny, 13)) { c.x = nx; c.y = ny; c.stuck = Math.max(0, c.stuck - dt); }
+    else if (!LC.hits(nx, c.y, 13)) { c.x = nx; c.v *= 0.8; }
+    else if (!LC.hits(c.x, ny, 13)) { c.y = ny; c.v *= 0.8; }
+    else { c.v *= 0.3; c.stuck += dt; }
+    // ram the robber's car
+    if (inCar && myCar && Math.hypot(myCar.x - c.x, myCar.y - c.y) < 52) {
+      const ang = Math.atan2(myCar.y - c.y, myCar.x - c.x);
+      myCar.x += Math.cos(ang) * 3; myCar.y += Math.sin(ang) * 3; myCar.v *= 0.94; c.v *= 0.7;
+    }
+  }
+  function updateCops(dt) {
+    if (!cops.length) { copArrest = 0; return; }
+    const f = focus();
+    let close = false;
+    for (let i = cops.length - 1; i >= 0; i--) {
+      const c = cops[i];
+      updateCop(c, dt);
+      if (c.stuck > 2.5 || Math.hypot(c.x - f.x, c.y - f.y) > 2600) { cops.splice(i, 1); continue; }
+      if (c.foot && !inCar && Math.hypot(c.foot.x - player.x, c.foot.y - player.y) < 26) close = true;
+      if (!inCar && Math.hypot(c.x - player.x, c.y - player.y) < 42) close = true;
+      if (inCar && myCar && Math.hypot(c.x - myCar.x, c.y - myCar.y) < 72 && Math.abs(myCar.v) < 35) close = true;
+    }
+    copArrest = close ? copArrest + dt : Math.max(0, copArrest - dt * 0.6);
+    const t = performance.now();
+    if (close && t - copMsgAt > 2500) { copMsgAt = t; toast('👮 قف! لا تتحرك!', 'bad', 1500); }
+    copBeep -= dt;
+    if (copBeep <= 0) {
+      copBeep = 0.55;
+      const d = Math.min(...cops.map((c) => Math.hypot(c.x - f.x, c.y - f.y)));
+      if (d < 700) beep(copBeep2 = !copBeep2 ? 960 : 720, 0.4, 'square', 0.03 * (1 - d / 700));
+    }
+    if (copArrest > 1.4 && !copBusy) {
+      copBusy = true;
+      net.rpc('rp_npc_arrest').then((p) => {
+        cops.length = 0;
+        setMe(p);
+        addChat(null, '👮 الشرطة قبضت على ' + me.name, true);
+      }).catch(fail).finally(() => { copBusy = false; copArrest = 0; });
+    }
+  }
+  let copBeep2 = false;
+  function manageCops() {
+    const want = wantCops();
+    if (!want) { cops.length = 0; return; }
+    const t = performance.now();
+    if (cops.length < want && t - lastCopSpawn > 2500 && spawnCop()) {
+      if (!lastCopSpawn || t - lastCopSpawn > 60000) { toast('🚓 الشرطة جاية! اهرب أو اركب سيارة', 'bad', 3500); sfx.bad(); }
+      lastCopSpawn = t;
+    }
+  }
+  function drawCopsAt(list, t) {
+    for (const c of list) {
+      LC.drawCar(ctx, c.x, c.y, c.a, 'police', { siren: true, t });
+      if (c.foot) LC.drawPerson(ctx, c.foot.x, c.foot.y, c.foot.a, 2, c.foot.walk, 'police');
+    }
+  }
+
+  // ---------------- city characters (NPCs) ----------------
+  const NPC_DEFS = [
+    { name: 'أبو سعيد', place: 'hall', dx: 72, skin: 4, say: ['حياك! تبي شغل؟ كلمني', 'المدينة كبرت، الله يبارك!', 'لا تنسى تاخذ مكافأتك اليومية 🎁'],
+      hi: () => 'هلا وغلا! أنا أبو سعيد، أعرف كل شبر بالمدينة. وش تبي؟',
+      tips: ['كل ما دخلت يوم ورا يوم تكبر مكافأتك اليومية.', 'الإطفائي والشرطي والمسعف رواتبهم أعلى.', 'السرقة فلوسها حلوة… بس الشرطة ما ترحم 👮', 'إذا جعت روح السوق قبل لا تتعب.'],
+      opts: () => [['💼 أبي وظيفة', jobMenu], ['🗺️ دلّني على مكان', npcDirections]] },
+    { name: 'العم صالح', place: 'market', dx: -72, skin: 7, say: ['خبز حار! 🥖', 'تفضل يا ولدي', 'عندنا عصير بارد 🥤'],
+      hi: () => (robbery && robbery.pl.id === 'market' ? 'يا ساتر! حرامي! حرامي! 😱' : 'حياك الله يا ولدي، عندنا أكل وشرب طازج.'),
+      tips: ['الأكل يرجّع لك الشبع، والعطش أخطر لا تنساه.', 'أمس واحد سرق المحل… الشرطة مسكته بالشارع الثاني.'],
+      opts: () => [['🛒 أبي أشتري', () => foodMenu(LC.placeById.market)]] },
+    { name: 'الملازم فهد', place: 'police', dx: 72, skin: 2, job: 'police', say: ['المدينة آمنة 👮', 'عيني عليك…', 'لا تسرع بالسيارة!'],
+      hi: () => (me.wanted > 0 ? 'أنت مطلوب ' + stars(me.wanted) + '! سلّم نفسك أحسن لك.' : 'السلام عليكم. المدينة آمنة بفضل الله ثم رجالنا.'),
+      tips: ['إذا ما فيه شرطي لاعب، دوريات الشرطة تلاحق الحرامية بنفسها.', 'كل ما زادت نجومك زادت الدوريات اللي تلاحقك.', 'الشرطي ياخذ مكافأة على كل حرامي يمسكه.'],
+      opts: () => (me.wanted > 0 ? [['🙌 أسلّم نفسي', surrender]] : me.job === 'police' ? [] : [['👮 أبي أصير شرطي', () => chooseJob('police')]]) },
+    { name: 'الممرضة مريم', place: 'hospital', dx: -72, skin: 9, job: 'medic', say: ['صحتك تهمنا 🩺', 'اشرب ماء كثير!'],
+      hi: () => 'أهلًا، كيف صحتك اليوم؟', tips: ['إذا تعبت من الجوع والعطش تمشي أبطأ.'], opts: () => [['🏥 أبي علاج', hospitalMenu]] },
+    { name: 'سالم', place: 'garage', dx: 72, skin: 5, job: 'mechanic', say: ['أي سيارة خربانة؟ 🔧', 'الزيت يبيله تغيير…'],
+      hi: () => 'هلا! سيارتك تشكي من شي؟', tips: ['السيارة الخربانة تمشي أبطأ، صلّحها عندي.', 'الشغل ميكانيكي يجيب فلوس حلوة.'], opts: () => [['🔧 صلّح سيارتي', garageMenu]] },
+    { name: 'الشايب حمدان', place: 'fishmarket', dx: -72, skin: 11, job: 'fisher', say: ['السمك اليوم طازج 🐟', 'البحر هادي اليوم'],
+      hi: () => 'يا هلا بالشباب! تبي تتعلم الصيد؟', tips: ['الأرصفة الخشب على البحر حول المدينة كلها.', 'كل ما صدت أكثر بعت بسعر أعلى.'],
+      opts: () => [['🎣 وين أقرب رصيف؟', () => { const f = focus(); let b = null; for (const pr of LC.piers) if (!b || dist(pr, f) < dist(b, f)) b = pr; waypoint = { x: b.x, y: b.y, label: 'رصيف الصيد' }; closeSheet(); toast('📍 حددت لك أقرب رصيف'); }]] },
+    { name: 'الأستاذ ماجد', place: 'bank', dx: -72, skin: 1, say: ['وفّر فلوسك 💰', 'البنك آمن… أغلب الوقت'],
+      hi: () => (robbery && robbery.pl.id === 'bank' ? 'لا تأذيني! خذ الفلوس وروح 😰' : 'مرحبًا بك في البنك، كيف أخدمك؟'),
+      tips: ['تقدر تحوّل فلوس لأي لاعب من الجوال.'], opts: () => [['🏦 حسابي', () => openSheet('🏦 البنك', bankNodes())]] },
+    { name: 'أبو خالد', place: 'dealer', dx: 72, skin: 6, say: ['سيارات جديدة وصلت! 🚗', 'عندي لك عرض ما يتفوت'],
+      hi: () => 'حياك! عندنا أحلى السيارات بالمدينة.', tips: ['السوبر أسرع سيارة… والشرطة ما تلحقها 😉'], opts: () => [['🚗 وريني السيارات', dealerMenu]] },
+    { name: 'أبو علي', park: 'park3', skin: 10, say: ['يا محسنين… 🙏', 'الدنيا دوارة يا ولدي'],
+      hi: () => 'السلام عليكم يا طيب… عندك شي لله؟', tips: ['الحياة تعلّم يا ولدي، اشتغل وتعب على نفسك.'],
+      opts: () => [['🥤 اشتر له مشروب ($10)', async () => { try { setMe(await net.rpc('rp_buy', { p_item: 'drink' })); sfx.cash(); toast('🙏 أبو علي: الله يرزقك ويوفقك', 'good', 3000); closeSheet(); } catch (e) { fail(e); } }]] },
+    { name: 'سعود', park: 'park', skin: 8, walker: true, say: ['شفت سيارتي الجديدة؟ 🚗', 'أبي أصير شرطي إذا كبرت!', 'هههه 😂'],
+      hi: () => 'هلا! تلعب معي؟', tips: ['سمعت فيه أرصفة صيد على البحر!', 'أبوي يقول السرقة حرام 😇'], opts: () => [] },
+  ];
+  const npcs = [];
+  function buildNpcs() {
+    for (const d of NPC_DEFS) {
+      let x, y;
+      if (d.place) { const pl = LC.placeById[d.place]; if (!pl) continue; x = pl.x + d.dx; y = pl.y; }
+      else { const lot = LC.lots.find((l) => l.place && l.place.id === d.park); if (!lot) continue; x = (lot.x0 + lot.x1) / 2 + 60; y = (lot.y0 + lot.y1) / 2 + 2; }
+      npcs.push(Object.assign({ x, y, hx: x, hy: y, a: Math.PI / 2, walk: 0, sayT: 4 + Math.random() * 10, tx: x, ty: y }, d));
+    }
+  }
+  function updateNpcs(dt) {
+    const f = focus(), t = performance.now();
+    for (const n of npcs) {
+      const d = Math.hypot(n.x - f.x, n.y - f.y);
+      if (d > 900) continue;
+      if (n.walker) {
+        if (Math.hypot(n.tx - n.x, n.ty - n.y) < 4) { n.tx = n.hx + (Math.random() - 0.5) * 120; n.ty = n.hy + (Math.random() - 0.5) * 60; }
+        n.walk += stepTo(n, n.tx, n.ty, 40, dt, 7) * 0.09;
+      } else if (d < 140 && !inCar) n.a += angDiff(Math.atan2(player.y - n.y, player.x - n.x), n.a) * Math.min(1, dt * 5);
+      n.sayT -= dt;
+      if (robbery && dist(n, robbery.pl) < 500 && n.sayT < 8) { n.bubble = '🚨 حرامي! حرامي!'; n.bubbleT = t; n.sayT = 3; }
+      else if (n.sayT <= 0) { n.sayT = 9 + Math.random() * 10; if (d < 500) { n.bubble = n.say[(Math.random() * n.say.length) | 0]; n.bubbleT = t; } }
+    }
+  }
+  function talkTo(n) {
+    const opts = n.opts().concat([['👋 مع السلامة', closeSheet]]);
+    const list = el('div', { class: 'list' });
+    for (const [title, fn] of opts) list.append(item({ em: title.split(' ')[0], title: title.split(' ').slice(1).join(' '), onClick: fn }));
+    const tip = n.tips[(Math.random() * n.tips.length) | 0];
+    openSheet('💬 ' + n.name, [el('div', { class: 'npcsay' }, '«' + n.hi() + '»'), el('div', { class: 'note' }, '💡 ' + tip), list]);
+  }
+  function npcDirections() {
+    const list = el('div', { class: 'list' });
+    for (const pl of LC.places) if (pl.id !== 'shop') list.append(item({ em: pl.emoji, title: pl.name, sub: pl.hint || '', onClick: () => { waypoint = { x: pl.x, y: pl.y, label: pl.name }; closeSheet(); toast('📍 أبو سعيد: امشِ ورا السهم'); } }));
+    openSheet('🗺️ وين تبي تروح؟', [list]);
+  }
+  async function surrender() {
+    try { cops.length = 0; setMe(await net.rpc('rp_npc_arrest')); closeSheet(); addChat(null, '🙌 ' + me.name + ' سلّم نفسه للشرطة', true); } catch (e) { fail(e); }
+  }
 
   // ---------------- main loop ----------------
   let last = performance.now(), slowTick = 0, posSave = 0;
@@ -1429,6 +1641,8 @@
       if (waypoint && waypoint.follow) { const r = remotes.get(waypoint.follow); if (r) { waypoint.x = r.x; waypoint.y = r.y; } }
       updateMission(dt);
       updateRobbery(dt);
+      updateCops(dt);
+      updateNpcs(dt);
       updateButtons();
       sendState(now);
       needs.hunger = Math.max(0, needs.hunger - dt * 0.07);
@@ -1437,7 +1651,7 @@
       slowTick += dt;
       if (slowTick > 0.5) {
         slowTick = 0;
-        renderHud(); renderMission(); renderMinimap();
+        renderHud(); renderMission(); renderMinimap(); manageCops();
         const sec = Math.max(0, Math.round((salaryAt - Date.now()) / 1000));
         $('salary').textContent = '🕐 ' + clockText() + ' · 💵 راتبك بعد ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') + (doubleUntil > Date.now() ? ' · 💰×2' : '');
         if (me.wanted > 0 && Date.now() > wantedUntil) { me.wanted = 0; net.updatePresence(me); toast('😮‍💨 الشرطة نستك، ما عدت مطلوب', 'good'); }
@@ -1452,7 +1666,7 @@
         if (needs.thirst < 12 && rand() < 0.02) toast('🥤 عطشان! اشرب شي', 'bad');
       }
       posSave += dt;
-      if (posSave > 5) { posSave = 0; localStorage.setItem('lc_pos', JSON.stringify({ x: Math.round(player.x), y: Math.round(player.y) })); localStorage.setItem('lc_needs', JSON.stringify(needs)); }
+      if (posSave > 5) { posSave = 0; localStorage.setItem('lc_pos2', JSON.stringify({ x: Math.round(player.x), y: Math.round(player.y) })); localStorage.setItem('lc_needs', JSON.stringify(needs)); }
     }
     render(t);
     requestAnimationFrame(frame);
@@ -1545,7 +1759,7 @@
     $('hud').classList.remove('hidden');
     kickBase = p.kicked_at || 0;
     setMe(p);
-    const saved = JSON.parse(localStorage.getItem('lc_pos') || 'null');
+    const saved = JSON.parse(localStorage.getItem('lc_pos2') || 'null');
     const h = myHouse();
     let spawn = saved && !LC.hits(saved.x, saved.y, 9) ? saved : me.house ? h : { x: LC.placeById.hall.x + (rand() - 0.5) * 80, y: LC.placeById.hall.y + 40 };
     if (LC.hits(spawn.x, spawn.y, 9)) spawn = { x: LC.placeById.hall.x, y: LC.placeById.hall.y + 40 };
@@ -1562,9 +1776,10 @@
   }
 
   try { if (sessionStorage.getItem('lc_kicked')) { sessionStorage.removeItem('lc_kicked'); $('login-msg').textContent = '👢 الأدمن طلّعك من السيرفر. تقدر ترجع تدخل.'; } } catch (e) { /* ignore */ }
+  buildNpcs();
   buildSkins();
   applyCfg();
   checkAccount();
   requestAnimationFrame(frame);
-  window.LCdebug = { player, get me() { return me; }, get myCar() { return myCar; }, remotes, spawnCar, enterCar, startMission, get mission() { return mission; } };
+  window.LCdebug = { player, get me() { return me; }, get myCar() { return myCar; }, remotes, spawnCar, enterCar, startMission, get mission() { return mission; }, cops, npcs };
 })();

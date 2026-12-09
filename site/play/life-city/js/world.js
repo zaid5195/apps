@@ -7,7 +7,7 @@
   const P = 512;          // one block + one road
   const R = 96;           // road width (two lanes of 48)
   const SW = 24;          // sidewalk width
-  const N = 7;            // blocks per side
+  const N = 11;           // blocks per side
   const MW = N * P + R;   // map size in px
   W.P = P; W.R = R; W.SW = SW; W.N = N; W.MW = MW;
 
@@ -24,22 +24,25 @@
 
   // ---------------- places ----------------
   const SPECIAL = {
-    '3,3': { id: 'hall', name: 'البلدية', emoji: '🏛️', roof: '#e7dcc0', hint: 'الوظائف' },
-    '2,3': { id: 'bank', name: 'البنك', emoji: '🏦', roof: '#cbd5e1', hint: 'حسابك والتحويلات' },
-    '4,3': { id: 'police', name: 'الشرطة', emoji: '🚓', roof: '#93c5fd', hint: 'مركز الشرطة والسجن' },
-    '3,2': { id: 'hospital', name: 'المستشفى', emoji: '🏥', roof: '#f8fafc', hint: 'العلاج والإسعاف' },
-    '3,4': { id: 'market', name: 'السوق', emoji: '🛒', roof: '#fca5a5', hint: 'أكل وشرب' },
-    '1,1': { id: 'dealer', name: 'معرض السيارات', emoji: '🚗', roof: '#a5b4fc', hint: 'اشتر سيارتك' },
-    '5,1': { id: 'taxi', name: 'مكتب التاكسي', emoji: '🚕', roof: '#fde047', hint: 'اشتغل سواق تاكسي' },
-    '1,5': { id: 'depot', name: 'شركة التوصيل', emoji: '📦', roof: '#d9b48a', hint: 'اشتغل مندوب توصيل' },
-    '5,5': { id: 'garage', name: 'الورشة', emoji: '🔧', roof: '#a8a29e', hint: 'صلّح سيارتك' },
-    '5,3': { id: 'estate', name: 'العقارات', emoji: '🏠', roof: '#86efac', hint: 'اشتر بيت' },
-    '1,3': { id: 'firestation', name: 'الدفاع المدني', emoji: '🚒', roof: '#f87171', hint: 'اشتغل إطفائي' },
-    '3,1': { id: 'busstation', name: 'محطة الباصات', emoji: '🚌', roof: '#93c5fd', hint: 'اشتغل سواق باص' },
-    '3,5': { id: 'cleaning', name: 'شركة النظافة', emoji: '🗑️', roof: '#86efac', hint: 'اشتغل عامل نظافة' },
-    '4,2': { id: 'fishmarket', name: 'سوق السمك', emoji: '🐟', roof: '#67e8f9', hint: 'اشتغل صياد وبيع صيدك' },
-    '2,2': { id: 'park', name: 'الحديقة', emoji: '🌳', park: true },
-    '4,4': { id: 'park2', name: 'حديقة البحر', emoji: '⛲', park: true },
+    '5,5': { id: 'hall', name: 'البلدية', emoji: '🏛️', roof: '#e7dcc0', hint: 'الوظائف' },
+    '4,5': { id: 'bank', name: 'البنك', emoji: '🏦', roof: '#cbd5e1', hint: 'حسابك والتحويلات' },
+    '6,5': { id: 'police', name: 'الشرطة', emoji: '🚓', roof: '#93c5fd', hint: 'مركز الشرطة والسجن' },
+    '5,4': { id: 'hospital', name: 'المستشفى', emoji: '🏥', roof: '#f8fafc', hint: 'العلاج والإسعاف' },
+    '5,6': { id: 'market', name: 'السوق', emoji: '🛒', roof: '#fca5a5', hint: 'أكل وشرب' },
+    '3,3': { id: 'dealer', name: 'معرض السيارات', emoji: '🚗', roof: '#a5b4fc', hint: 'اشتر سيارتك' },
+    '7,3': { id: 'taxi', name: 'مكتب التاكسي', emoji: '🚕', roof: '#fde047', hint: 'اشتغل سواق تاكسي' },
+    '3,7': { id: 'depot', name: 'شركة التوصيل', emoji: '📦', roof: '#d9b48a', hint: 'اشتغل مندوب توصيل' },
+    '7,7': { id: 'garage', name: 'الورشة', emoji: '🔧', roof: '#a8a29e', hint: 'صلّح سيارتك' },
+    '7,5': { id: 'estate', name: 'العقارات', emoji: '🏠', roof: '#86efac', hint: 'اشتر بيت' },
+    '3,5': { id: 'firestation', name: 'الدفاع المدني', emoji: '🚒', roof: '#f87171', hint: 'اشتغل إطفائي' },
+    '5,3': { id: 'busstation', name: 'محطة الباصات', emoji: '🚌', roof: '#93c5fd', hint: 'اشتغل سواق باص' },
+    '5,7': { id: 'cleaning', name: 'شركة النظافة', emoji: '🗑️', roof: '#86efac', hint: 'اشتغل عامل نظافة' },
+    '6,4': { id: 'fishmarket', name: 'سوق السمك', emoji: '🐟', roof: '#67e8f9', hint: 'اشتغل صياد وبيع صيدك' },
+    '4,4': { id: 'park', name: 'الحديقة', emoji: '🌳', park: true },
+    '6,6': { id: 'park2', name: 'حديقة البحر', emoji: '⛲', park: true },
+    '2,8': { id: 'park3', name: 'حديقة الغرب', emoji: '🌲', park: true },
+    '8,2': { id: 'park4', name: 'حديقة الشرق', emoji: '🌳', park: true },
+    '5,9': { id: 'park5', name: 'الساحة', emoji: '⛲', park: true },
   };
   const SHOPS = [
     { name: 'مطعم', emoji: '🍔', color: '#ef4444', food: true },
@@ -138,11 +141,12 @@
     lamps.push({ x: x - 10, y: y - 10 }, { x: x + R + 10, y: y + R + 10 });
   }
   // fishing piers on the beach around the city; the spot is where the sand meets the pier
-  const piers = [
-    { x: 700, y: -42, a: -Math.PI / 2 }, { x: 2300, y: -42, a: -Math.PI / 2 },
-    { x: 1400, y: MW + 42, a: Math.PI / 2 }, { x: 3000, y: MW + 42, a: Math.PI / 2 },
-    { x: -42, y: 1700, a: Math.PI }, { x: MW + 42, y: 1100, a: 0 }, { x: MW + 42, y: 2900, a: 0 },
-  ];
+  const piers = [];
+  for (const f of [0.18, 0.5, 0.82]) {
+    const k = Math.round((f * MW) / P) * P + 300; // mid-block, away from road ends
+    piers.push({ x: k, y: -42, a: -Math.PI / 2 }, { x: k - 80, y: MW + 42, a: Math.PI / 2 });
+    piers.push({ x: -42, y: k + 40, a: Math.PI }, { x: MW + 42, y: k - 120, a: 0 });
+  }
   W.piers = piers;
   W.lots = lots; W.places = places; W.houses = houses; W.trees = trees; W.lamps = lamps; W.placeById = placeById;
 
@@ -195,8 +199,10 @@
   };
 
   // A random point on a sidewalk (customers, emergencies), at least minD from (x,y).
-  W.randomSidewalk = function (rand, x, y, minD) {
-    for (let k = 0; k < 60; k++) {
+  W.randomSidewalk = function (rand, x, y, minD, maxD) {
+    if (!maxD) maxD = minD + 1500;
+    for (let k = 0; k < 160; k++) {
+      if (k === 100) maxD = 1e9;
       const li = (rand() * lots.length) | 0;
       const L = lots[li];
       const side = (rand() * 4) | 0, t = 30 + rand() * (L.x1 - L.x0 - 60);
@@ -205,7 +211,8 @@
       else if (side === 1) p = { x: L.x0 + t, y: L.y1 + SW / 2 };
       else if (side === 2) p = { x: L.x0 - SW / 2, y: L.y0 + t };
       else p = { x: L.x1 + SW / 2, y: L.y0 + t };
-      if (Math.hypot(p.x - x, p.y - y) >= minD) return p;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d >= minD && d <= maxD) return p;
     }
     return { x: MW / 2, y: MW / 2 + 200 };
   };

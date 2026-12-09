@@ -187,6 +187,11 @@
       rp_admin_give() { return prof(); },
       rp_admin_ban() { return prof(); },
       rp_admin_kick() { return prof(); },
+      rp_npc_arrest() {
+        const p = db.me, st = (p.wanted_until || 0) > now() ? p.wanted : 0;
+        if (st) { p.money -= Math.min(p.money, st * 200); p.jailed_until = now() + 60 + st * 40; p.wanted = 0; p.wanted_until = 0; }
+        return prof();
+      },
       rp_admin_set() { return prof(); },
       rp_admin_players() { return [{ id: 'bot0', name: 'سلطان', money: 48200, job: 'police', banned: false, is_admin: false, seen_ago: 30 }, { id: 'x9', name: 'مخرب', money: 20, job: 'none', banned: true, is_admin: false, seen_ago: 90000 }]; },
       rp_admin_announce(a) { db.news = { txt: a.p_text, by: db.me.name, at: Math.floor(now()) }; return db.news; },
@@ -230,7 +235,7 @@
         const jobs = ['police', 'taxi', 'none', 'medic', 'delivery', 'fire', 'bus', 'garbage', 'mechanic', 'fisher'];
         const r = LC.rng(7);
         for (let i = 0; i < names.length; i++) {
-          const p = LC.randomSidewalk(r, 0, 0, 0);
+          const p = LC.randomSidewalk(r, LC.MW / 2, LC.MW / 2, 0, 900);
           bots.push({ id: 'bot' + i, name: names[i], skin: (i * 3) % 12, job: jobs[i], x: p.x, y: p.y, a: 0, tx: p.x, ty: p.y });
         }
         const list = () => [{ id: profile.id, name: profile.name, skin: profile.skin, job: profile.job }].concat(bots.map((b, i) => ({ id: b.id, name: b.name, skin: b.skin, job: b.job, wanted: i === 4 ? 3 : 0 })));
